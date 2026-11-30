@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en" data-version="33.4.7">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClassPulse · Mini-project</title>
+<link rel="stylesheet" href="css/style.css?v=33.4.7">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0B2545">
+</head>
+<body>
+<!-- v33.4.7: the mini-project page of a student (his settings, his addresses, the self-check) -->
+<div class="student">
+  <header>
+    <a href="index.html" class="home-link">⌂ Home</a>
+    <div class="brand">Mini-project</div>
+  </header>
+  <div id="view" class="mp-page"><p class="muted">Loading…</p></div>
+</div>
+<script src="lib/supabase.js"></script>
+<script src="config.js"></script>
+<script src="js/common.js?v=33.4.7"></script>
+<script src="js/miniproject.js?v=33.4.7"></script>
+<script>
+// Version check (kept inside the page on purpose: it must work even if a .js file is old).
+(function () {
+  window.addEventListener("load", function () {
+    var expected = document.documentElement.dataset.version, files = window.CP_FILES || {}, wrong = [];
+    Object.keys(files).forEach(function (f) { if (files[f] !== expected) wrong.push("js/" + f + " (v" + files[f] + ")"); });
+    document.querySelectorAll("script[src*='js/']").forEach(function (sc) {
+      var f = sc.getAttribute("src").split("js/")[1].split("?")[0];
+      if (!files[f]) wrong.push("js/" + f + " (old)");
+    });
+    var css = getComputedStyle(document.documentElement).getPropertyValue("--cp-version").replace(/["'\s]/g, "");
+    if (css !== expected) wrong.push("css/style.css (" + (css ? "v" + css : "old") + ")");
+    if (!wrong.length) return;
+    var bar = document.createElement("div");
+    bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;background:#B83227;color:#fff;padding:10px 16px;font:600 15px system-ui";
+    bar.textContent = "Version problem: this page is version " + expected + " but these files are older: " + wrong.join(", ") + ". Reload the page (Ctrl+F5).";
+    document.body.appendChild(bar);
+  });
+})();
+</script>
+</body>
+</html>

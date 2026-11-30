@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en" data-version="33.4.6">
+<html lang="en" data-version="33.4.7">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ClassPulse - teacher</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0B2545">
-<link rel="stylesheet" href="css/style.css?v=33.4.6">
+<link rel="stylesheet" href="css/style.css?v=33.4.7">
 </head>
 <body class="v33b">
 
@@ -250,6 +250,7 @@
         <div class="tabbar" data-space="class">
           <button data-tab="students">Students</button><button data-tab="sessions">Sessions</button>
           <button data-tab="timetable">Timetable</button><button data-tab="results">Results</button><button data-tab="bonus">Bonus<span id="bonusBadge" class="badge red hidden"></span></button>
+          <button data-tab="miniproject" class="teacher-only" id="mpTabBtn">Mini-project</button>
         </div>
 
     <section id="tab-students" class="hidden">
@@ -382,6 +383,8 @@
             <span id="bonusFilters" class="pills"><button class="pill on" data-bf="pending">Waiting</button><button class="pill" data-bf="granted">Granted</button><button class="pill" data-bf="refused">Refused</button><button class="pill" data-bf="">All</button></span></div>
           <div id="bonusList" class="scroll grow"></div></div>
       </div></section>
+    <!-- v33.4.7: mini-project of the class (settings of each student, addresses, checks of the verifier) -->
+    <section id="tab-miniproject" class="hidden"><div id="mpBox"><p class="muted">…</p></div></section>
     <section id="tab-timetable" class="hidden">
       <div class="card">
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">🗓 Timetable</h2>
@@ -1316,22 +1319,23 @@
 <script src="lib/qrcode.js"></script>
 <script src="lib/jszip.min.js"></script>
 <script src="config.js"></script>
-<script src="js/common.js?v=33.4.6"></script>
-<script src="js/excel.js?v=33.4.6"></script>
-<script src="js/teacher.js?v=33.4.6"></script>
-<script src="js/grading.js?v=33.4.6"></script>
-<script src="js/grades_teacher.js?v=33.4.6"></script>
-<script src="js/shell.js?v=33.4.6"></script>
-<script src="js/nav.js?v=33.4.6"></script>
-<script src="js/supervision.js?v=33.4.6"></script>
-<script src="js/ttview.js?v=33.4.6"></script>
-<script src="js/timetable.js?v=33.4.6"></script>
-<script src="js/tt_teacher.js?v=33.4.6"></script>
-<script src="js/floatqr.js?v=33.4.6"></script>
-<script src="js/v333.js?v=33.4.6"></script>
-<script src="js/v334.js?v=33.4.6"></script>
-<script src="js/v3341.js?v=33.4.6"></script>
-<script src="js/v3342.js?v=33.4.6"></script>
+<script src="js/common.js?v=33.4.7"></script>
+<script src="js/excel.js?v=33.4.7"></script>
+<script src="js/teacher.js?v=33.4.7"></script>
+<script src="js/grading.js?v=33.4.7"></script>
+<script src="js/grades_teacher.js?v=33.4.7"></script>
+<script src="js/shell.js?v=33.4.7"></script>
+<script src="js/nav.js?v=33.4.7"></script>
+<script src="js/supervision.js?v=33.4.7"></script>
+<script src="js/ttview.js?v=33.4.7"></script>
+<script src="js/timetable.js?v=33.4.7"></script>
+<script src="js/tt_teacher.js?v=33.4.7"></script>
+<script src="js/floatqr.js?v=33.4.7"></script>
+<script src="js/v333.js?v=33.4.7"></script>
+<script src="js/v334.js?v=33.4.7"></script>
+<script src="js/v3341.js?v=33.4.7"></script>
+<script src="js/v3342.js?v=33.4.7"></script>
+<script src="js/v3347.js?v=33.4.7"></script>
 <script>
 // Version check (kept inside the page on purpose: it must work even if a .js file is old).
 (function () {

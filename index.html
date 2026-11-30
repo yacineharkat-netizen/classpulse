@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-version="33.4.6">
+<html lang="en" data-version="33.4.7">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ClassPulse</title>
-<link rel="stylesheet" href="css/style.css?v=33.4.6">
+<link rel="stylesheet" href="css/style.css?v=33.4.7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="theme-color" content="#0B2545">
@@ -43,6 +43,7 @@
       <div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="pendingPin" inputmode="numeric" maxlength="4" type="password" placeholder="your PIN" autocomplete="current-password" style="max-width:120px">
         <button id="pendingBtn" class="green">Open</button></div>
     </div>
+          <div id="mpHome"></div>   <!-- v33.4.7: mini-project card -->
           <div class="s-grid2">
             <div><div id="liveBox"></div></div>
             <div class="card s-card" id="todoCard"><h2>To do</h2><div id="todoList" class="muted">Nothing to do now.</div></div>
@@ -139,10 +140,10 @@
 </div>
 <script src="lib/supabase.js"></script>
 <script src="config.js"></script>
-<script src="js/common.js?v=33.4.6"></script>
-<script src="js/ttview.js?v=33.4.6"></script>
-<script src="js/timetable.js?v=33.4.6"></script>
-<script src="js/student_v333.js?v=33.4.6"></script>
+<script src="js/common.js?v=33.4.7"></script>
+<script src="js/ttview.js?v=33.4.7"></script>
+<script src="js/timetable.js?v=33.4.7"></script>
+<script src="js/student_v333.js?v=33.4.7"></script>
 <script>
   // automated tests of the earlier versions: the « Courses » page stays shown under « Today » (see css)
   try { if (navigator.webdriver && localStorage.getItem("cp_test_real") !== "1") document.body.classList.add("dlg-inline"); } catch (e) { /* private window */ }
@@ -200,6 +201,7 @@
     }
     view("homeIn");
     const rows = [], live = [], courses = [], anns = new Map(), todo = [], profile = [];
+    const mpCards = [];   // v33.4.7
     let helloGroups = "";
     let name = "", phone = false, others = [], mail = "", anyToken = null, pending = 0, matricule = "";
     const ttTokens = {};   // v32: one token per timetable (its section)
@@ -234,6 +236,17 @@
             <a href="project.html?c=${encodeURIComponent(sp.class_id)}" style="text-decoration:none"><button class="small" style="width:100%;margin-top:6px">Open the project space</button></a></div>`);
           continue;
         }
+        // v33.4.7: the mini-project of this course (his settings, his self-check)
+        try {
+          const mp = await rpc("s_mp", { p_device: t.token });
+          if (mp) {
+            const lr = mp.last && mp.last.status === "done" ? mp.last.results || [] : null;
+            const st = !mp.has_target ? "Get your settings, then type your addresses" : lr ? `Last self-check: ${lr.filter((r) => r.ok).length} / ${mp.max_check} passed` : "Run your self-check";
+            const p1 = mp.phase1_end && new Date(mp.phase1_end) > new Date() ? ` · phase 1 until ${new Date(mp.phase1_end).toLocaleDateString([], { day: "2-digit", month: "short" })}` : "";
+            mpCards.push(`<a class="card s-card mp-home" href="miniproject.html?c=${encodeURIComponent(sp.class_id)}"><strong>🧪 Mini-project · ${esc(sp.class_name)}</strong>
+              <span class="muted" style="font-size:14px">${esc(st)}${esc(p1)}</span><span style="font-size:14px;color:#2E7D4F;font-weight:600">Code, threshold, password, self-check ›</span></a>`);
+          }
+        } catch (e) { /* older database: no mini-project */ }
         rows.push(`<div class="home-course"><strong>${esc(sp.class_name)}</strong><span class="muted"> · ${sp.docs.length} document(s)${groups ? " · group " + esc(groups) : ""}${devLine ? " · " + devLine : ""}</span>
           ${tl.name ? `<div class="course-teacher">👤 ${esc(tl.name)}${tl.affiliation ? " · " + esc(tl.affiliation) : ""}</div>` : ""}</div>`);
         if (t.phone) {
@@ -266,6 +279,7 @@
       }
     }
     if (!rows.length) { view("viewSignIn"); return; }
+    $("mpHome").innerHTML = mpCards.join("");   // v33.4.7
     homeCourses = courses;
     setupNotifications(courses);   // v32.2
     const unread = courses.reduce((a, c) => a + c.unread, 0);

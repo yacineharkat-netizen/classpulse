@@ -1,5 +1,5 @@
 // Shared helpers for all ClassPulse pages.
-(window.CP_FILES = window.CP_FILES || {})["common.js"] = "33.4.6"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["common.js"] = "33.4.7"; // file version, checked by common.js
 
 const db = supabase.createClient(CONFIG.supabaseUrl, CONFIG.supabaseAnonKey, {
   auth: { persistSession: true, autoRefreshToken: true },
@@ -26,6 +26,20 @@ const ERROR_MESSAGES = {
   BAD_MATRICULE: "Invalid student number.",
   NAME_REQUIRED: "Your name is not in the official list yet: please type your first and last name.",
   UNKNOWN_STUDENT: "Unknown student number.",
+  // v33.4.7: mini-project
+  MP_NOT_FOUND: "There is no mini-project in this class.",
+  MP_NO_ADDRESS: "Type the address of your broker and the URL of your API first, then save.",
+  MP_PRIVATE_ADDRESS: "This is a private or local address (10.x, 172.16-31.x, 192.168.x, 127.x, localhost…): ClassPulse cannot reach it. Give the public address or the DNS name of your VM.",
+  MP_NO_IPV6: "Give a DNS name or an IPv4 address (IPv6 is not accepted).",
+  MP_BAD_HOST: "Invalid address: type only the DNS name or the IP address, without « http:// », without « :port » and without a path.",
+  MP_BAD_URL: "Invalid URL. Example: http://myvm.denmarkeast.cloudapp.azure.com/api/status",
+  MP_BAD_PORT: "Port not accepted. Broker: 1883 or 8883. API: 80 (http) or 443 (https).",
+  MP_HTTPS_ONLY: "The URL of the API tunnel starts with https://",
+  MP_TUNNEL_NAME: "The address of the broker tunnel is a name (…trycloudflare.com), without https://",
+  MP_TOO_SOON: "One self-check every 10 minutes: wait a little.",
+  MP_RUNNING: "A check is already running: wait for its result.",
+  MP_BAD_TITLE: "Give a title.",
+  MP_BAD_SUBJECT: "Choose a document of this class.",
   NOT_PRESENT: "You are not checked in for this session.",
   QUESTION_CLOSED: "This question is closed.",
   TIME_OVER: "Time is over for this question.",
@@ -295,6 +309,21 @@ function toast(message, kind) {
 }
 
 const LETTERS = "ABCDEFGH";
+
+// v33.4.7: the Edge Function « miniproject-check » (the verifier of the mini-project). The teacher's session goes with the call
+// (or the public key for a student, who sends his device token): the database decides who is calling.
+async function mpInvoke(body) {
+  let auth = CONFIG.supabaseAnonKey;
+  try { const s = await db.auth.getSession(); if (s && s.data && s.data.session) auth = s.data.session.access_token; } catch (e) { /* student page */ }
+  let r;
+  try {
+    r = await fetch(CONFIG.supabaseUrl.replace(/\/$/, "") + "/functions/v1/miniproject-check", { method: "POST",
+      headers: { "Content-Type": "application/json", apikey: CONFIG.supabaseAnonKey, Authorization: "Bearer " + auth }, body: JSON.stringify(body) });
+  } catch (e) { throw new Error("Network problem. Check your connection."); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok) { const code = String((j && (j.error || j.message)) || "HTTP " + r.status); const x = new Error(errorText({ message: code })); x.code = code.split(":")[0].trim(); throw x; }
+  return j;
+}
 
 // Base URL of the site (works on GitHub Pages sub-folders and locally).
 function siteUrl(page) {
