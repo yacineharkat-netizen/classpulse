@@ -247,6 +247,18 @@
               <span class="muted" style="font-size:14px">${esc(st)}${esc(p1)}</span><span style="font-size:14px;color:#2E7D4F;font-weight:600">Code, threshold, password, self-check ›</span></a>`);
           }
         } catch (e) { /* older database: no mini-project */ }
+        // v33.4.7 (2): remote quizzes of this course (open ones first)
+        try {
+          const rqs = await rpc("s_rq_list", { p_device: t.token });
+          (rqs || []).forEach((q) => {
+            const until = new Date(q.closes_at).toLocaleString([], { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+            const st = !q.open ? (q.submitted_at || q.answered ? "Closed · your answers were saved" : "Closed")
+              : q.submitted_at ? "Submitted ✓" : q.answered ? `${q.answered} / ${q.count} answered · not submitted yet` : `${q.count} questions · not started`;
+            mpCards.push(`<a class="card s-card mp-home rq-home ${q.open && !q.submitted_at ? "todo" : ""}" href="remote.html?q=${encodeURIComponent(q.id)}"><strong>📝 ${esc(q.title)}</strong>
+              <span class="muted" style="font-size:14px">${esc(sp.class_name)} · ${q.open ? "until " + esc(until) : "closed"}</span>
+              <span style="font-size:14px;font-weight:600" class="${q.open && !q.submitted_at ? "rq-todo" : ""}">${esc(st)} ›</span></a>`);
+          });
+        } catch (e) { /* older database: no remote quiz */ }
         rows.push(`<div class="home-course"><strong>${esc(sp.class_name)}</strong><span class="muted"> · ${sp.docs.length} document(s)${groups ? " · group " + esc(groups) : ""}${devLine ? " · " + devLine : ""}</span>
           ${tl.name ? `<div class="course-teacher">👤 ${esc(tl.name)}${tl.affiliation ? " · " + esc(tl.affiliation) : ""}</div>` : ""}</div>`);
         if (t.phone) {

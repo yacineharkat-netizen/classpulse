@@ -250,7 +250,7 @@
         <div class="tabbar" data-space="class">
           <button data-tab="students">Students</button><button data-tab="sessions">Sessions</button>
           <button data-tab="timetable">Timetable</button><button data-tab="results">Results</button><button data-tab="bonus">Bonus<span id="bonusBadge" class="badge red hidden"></span></button>
-          <button data-tab="miniproject" class="teacher-only" id="mpTabBtn">Mini-project</button>
+          <button data-tab="miniproject" class="teacher-only" id="mpTabBtn">Mini-project</button><button data-tab="remote" class="teacher-only" id="rqTabBtn">Remote quiz</button>
         </div>
 
     <section id="tab-students" class="hidden">
@@ -385,6 +385,7 @@
       </div></section>
     <!-- v33.4.7: mini-project of the class (settings of each student, addresses, checks of the verifier) -->
     <section id="tab-miniproject" class="hidden"><div id="mpBox"><p class="muted">…</p></div></section>
+    <section id="tab-remote" class="hidden"><div id="rqBox"><p class="muted">…</p></div></section>
     <section id="tab-timetable" class="hidden">
       <div class="card">
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">🗓 Timetable</h2>
@@ -1336,6 +1337,7 @@
 <script src="js/v3341.js?v=33.4.7"></script>
 <script src="js/v3342.js?v=33.4.7"></script>
 <script src="js/v3347.js?v=33.4.7"></script>
+<script src="js/remote_t.js?v=33.4.7"></script>
 <script>
 // Version check (kept inside the page on purpose: it must work even if a .js file is old).
 (function () {

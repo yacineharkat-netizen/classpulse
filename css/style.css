@@ -1273,3 +1273,30 @@ body.v33s { background: #F5F8FB; }
 .mp-note { font-size: 13px; color: #5A6B7D; margin: 0; }
 .mp-page label { display: block; font-size: 14px; margin-bottom: 8px; }
 .mp-page label input, .mp-page label select { width: 100%; margin-top: 3px; }
+
+/* v33.4.7 (2): remote quizzes */
+.v33b .chip.green, .chip.green { background: #DFF3E6; color: #2E7D4F; }
+.v33b .form-grid.rq-form, .rq-form { grid-template-columns: 2fr 1fr 1fr; }
+@media (max-width: 760px) { .v33b .form-grid.rq-form, .rq-form { grid-template-columns: 1fr; } }
+.rq-q { padding: 10px 0; border-bottom: 1px solid #E3E9EF; }
+.rq-q:last-child { border-bottom: 0; }
+.rq-bar-row { display: grid; grid-template-columns: minmax(140px, 2fr) 3fr 80px; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; }
+.rq-bar { height: 12px; background: #E3E9EF; border-radius: 6px; overflow: hidden; }
+.rq-fill { display: block; height: 100%; background: #4A6FA5; }
+.rq-fill.good { background: #2E7D4F; }
+.rq-n { text-align: right; color: #4A5B6D; white-space: nowrap; }
+.rq-card { display: block; text-decoration: none; color: inherit; }
+.rq-item { background: #fff; border: 1px solid #E3E9EF; border-radius: 12px; padding: 12px; margin: 10px 0; }
+.rq-item.done { border-color: #A7D7B8; }
+.rq-item .rq-qt { font-weight: 600; margin-bottom: 8px; }
+.rq-opt-btn { display: block; width: 100%; text-align: left; padding: 10px 12px; margin: 6px 0; border: 1px solid #C9D3DD; border-radius: 10px; background: #fff; font-size: 15px; color: #0B2545; }
+.rq-opt-btn.on { border-color: #0B2545; background: #E8F0F7; font-weight: 600; }
+.rq-opt-btn:disabled { opacity: .75; }
+.rq-saved { font-size: 12px; color: #2E7D4F; }
+.rq-bottom { position: sticky; bottom: 0; background: #F5F8FB; padding: 10px 0; }
+.rq-home { border-left-color: #4A6FA5; }
+.rq-home.todo { border-left-color: #B4570E; }
+.rq-todo { color: #B4570E; }
+.rq-ticks { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+.rq-ticks label.tick { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; }
+.rq-ticks input[type=checkbox] { width: auto; margin: 0; }
