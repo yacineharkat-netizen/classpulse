@@ -1,5 +1,5 @@
 /* ClassPulse - shared styles */
-:root { --cp-version: "33.4.7";
+:root { --cp-version: "33.4.8";
   --navy: #0B2545; --navy2: #13315C; --ice: #E8F0F7; --ice2: #C9DCEB; --ink: #1B2430; --muted: #5A6B7D;
   --orange: #E8741E; --teal: #1B7F8C; --green: #2E7D4F; --red: #B83227; --white: #FFFFFF;
 }
@@ -1300,3 +1300,16 @@ body.v33s { background: #F5F8FB; }
 .rq-ticks { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 .rq-ticks label.tick { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; }
 .rq-ticks input[type=checkbox] { width: auto; margin: 0; }
+/* v33.4.8: mini-project lot 2 (levels of the self-check, guide of the variant, teacher dots) */
+.mp-level { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #5A6B7D; margin: 12px 0 2px; }
+.mp-guide { font-size: 14px; line-height: 1.45; margin-top: 8px; }
+.mp-guide h3 { font-size: 17px; margin: 6px 0; } .mp-guide h4 { font-size: 15px; margin: 14px 0 4px; }
+.mp-guide pre { background: #F3F6F8; border-radius: 8px; padding: 8px 10px; overflow-x: auto; font-size: 12.5px; white-space: pre; }
+.mp-guide code { background: #F3F6F8; border-radius: 4px; padding: 0 4px; font-size: 12.5px; word-break: break-word; }
+.mp-guide pre code { background: none; padding: 0; }
+.mp-guide table { border-collapse: collapse; width: 100%; font-size: 13px; display: block; overflow-x: auto; }
+.mp-guide th, .mp-guide td { border: 1px solid #DDE4EA; padding: 4px 6px; text-align: left; vertical-align: top; }
+.mp-dots.wide { flex-wrap: wrap; max-width: 330px; }
+.mp-dots .mp-dot.sm { width: 18px; height: 18px; font-size: 10px; }
+.mp-dot.skip { background: #fff; color: #8A97A5; border: 1px dashed #B8C2CC; }
+

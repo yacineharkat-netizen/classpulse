@@ -1,9 +1,11 @@
-(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.4.7"; // file version, checked by common.js
-// v33.4.7: the mini-project page of a student (phone first).
+(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.4.8"; // file version, checked by common.js
+// v33.4.7 / v33.4.8: the mini-project page of a student (phone first).
 // - his personal settings: code, threshold T, password of the « classpulse » account (hidden, Show / Copy);
 // - the dates of the phases and the subject, when the teacher gave them;
 // - the addresses he types: broker (DNS name or IP) and API URL; with the variant: the two tunnel addresses;
-// - « Run self-check »: checks 1 to 5 by the verifier (one every 10 minutes), one line per check with a short diagnosis.
+// - « Run self-check »: checks 1 to 13 by the verifier (one every 10 minutes), one line per check with a short diagnosis
+//   (v33.4.8: the tunnel variant does not see the checks of a VM: TLS certificate, closed ports, HTTPS, SSH);
+// - v33.4.8: with the variant granted, a « Guide of the variant » card (text kept in the database, shown to these students only).
 // No mark is shown here.
 
 const mpParams = new URLSearchParams(location.search);
@@ -48,17 +50,49 @@ function mpCopyOld(text, done) {
   t.remove();
 }
 
+// the checks shown on this page, by level (the numbers are those of the subject)
+const MP_LEVELS = [
+  ["Level 1 · the base", { 1: "The broker answers", 2: "A connection without password is refused", 3: "The classpulse account is accepted",
+    4: "Sensor alive (2 messages, your code, seq increasing)", 5: "The API answers in the right format",
+    6: "Challenge: a value published by ClassPulse shows in last and recent (within 60 s)", 7: "The statistics are exactly those of recent" }],
+  ["Level 2 · the full chain", { 8: "Alert: T + 5 raises it, a normal value clears it", 9: "MQTT over TLS on 8883 with a valid certificate",
+    10: "Rights: the classpulse account sees nothing outside your topic tree (20 s of listening)" }],
+  ["Level 3 · closing the doors", { 11: "Port 1883 is closed: only TLS answers", 12: "The API is in HTTPS with a valid certificate", 13: "SSH is not open to the whole Internet" }],
+];
+const MP_VM_ONLY = [9, 11, 12, 13];   // checks of a VM: they are not shown to the tunnel variant
+
 function mpResultsHtml(run) {
   if (!run) return `<p class="mp-note">No self-check yet.</p>`;
-  if (run.status === "running") return `<p><strong>⏳ Checking…</strong> ClassPulse connects to your broker, waits for 2 messages of your sensor and reads your API. About 1 to 2 minutes.</p>`;
+  if (run.status === "running") return `<p><strong>⏳ Checking…</strong> ClassPulse connects to your broker, waits for 2 messages of your sensor, then reads and challenges your API. About 2 to 3 minutes.</p>`;
   if (run.status === "error") return `<p class="mp-note">The last check did not finish (${esc(run.error || "error")}). Run it again.</p>`;
   const byId = {}; (run.results || []).forEach((r) => { byId[r.id] = r; });
-  const LABELS = { 1: "The broker answers", 2: "A connection without password is refused", 3: "The classpulse account is accepted", 4: "Sensor alive (2 messages, your code, seq increasing)", 5: "The API answers in the right format" };
-  const ok = (run.results || []).filter((r) => r.ok).length;
-  return `<p class="mp-note">${esc(mpTime(run.started_at))} · ${ok} / ${mpData.max_check} checks passed</p>` +
-    Object.keys(LABELS).map((k) => { const r = byId[k];
+  const variant = !!(mpData && mpData.variant);
+  const levels = MP_LEVELS.map(([title, labels]) => [title, Object.keys(labels).map(Number).filter((k) => !(variant && MP_VM_ONLY.includes(k))).map((k) => [k, labels[k]])]).filter((l) => l[1].length);
+  const shown = levels.reduce((n, l) => n + l[1].length, 0);
+  const upTo = Math.min(mpData.max_check, 13);
+  const asked = levels.reduce((n, l) => n + l[1].filter((x) => x[0] <= upTo).length, 0);
+  const ok = (run.results || []).filter((r) => r.ok && !r.na && !(variant && MP_VM_ONLY.includes(r.id))).length;
+  return `<p class="mp-note">${esc(mpTime(run.started_at))} · ${ok} / ${Math.min(asked, shown)} checks passed</p>` +
+    (run.error ? `<p class="mp-note">${esc(run.error)}</p>` : "") +
+    levels.map(([title, list]) => `<div class="mp-level">${esc(title)}</div>` + list.map(([k, label]) => { const r = byId[k];
       return `<div class="mp-check"><span class="mp-dot ${r ? (r.ok ? "ok" : "ko") : "na"}">${k}</span>
-        <div><strong>${esc(LABELS[k])}</strong><div class="d">${r ? esc(r.detail) : "not checked (an earlier check failed)"}</div></div></div>`; }).join("");
+        <div><strong>${esc(label)}</strong><div class="d">${r ? esc(r.detail) : "not reached (an earlier check stopped the run)"}</div></div></div>`; }).join("")).join("");
+}
+
+// the guide of the variant: HTML kept in the database; only a small set of tags is kept
+function mpSafeGuide(html) {
+  const ok = new Set(["H3", "H4", "P", "UL", "OL", "LI", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "PRE", "CODE", "STRONG", "EM", "BR"]);
+  const doc = new DOMParser().parseFromString("<body>" + String(html || "") + "</body>", "text/html");
+  const out = document.createElement("div");
+  const copy = (src, dst) => {
+    src.childNodes.forEach((n) => {
+      if (n.nodeType === 3) dst.appendChild(document.createTextNode(n.nodeValue));
+      else if (n.nodeType === 1 && ok.has(n.tagName)) { const e = document.createElement(n.tagName); copy(n, e); dst.appendChild(e); }
+      else if (n.nodeType === 1) copy(n, dst);   // an unknown tag: its text is kept, the tag is not
+    });
+  };
+  copy(doc.body, out);
+  return out.innerHTML;
 }
 
 function mpRender() {
@@ -93,8 +127,10 @@ function mpRender() {
       <button id="mpSaveAddr" class="green">Save my addresses</button>
       ${d.addresses_at ? `<p class="mp-note">Saved ${esc(mpTime(d.addresses_at))}.</p>` : ""}
     </div>
+    ${d.variant && d.variant_guide ? `<div class="card s-card"><details id="mpGuide"><summary><strong>📘 Guide of the variant</strong> <span class="mp-note">(tap to open)</span></summary>
+      <div class="mp-guide">${mpSafeGuide(d.variant_guide)}</div></details></div>` : ""}
     <div class="card s-card"><h2>Self-check</h2>
-      <p class="mp-note">ClassPulse checks your chain from the Internet: checks 1 to ${d.max_check} now. Your sensor must be running. One self-check every 10 minutes.</p>
+      <p class="mp-note">ClassPulse checks your chain from the Internet, as it will in the test. You can run it at any time, even before you have finished: the checks you have not reached yet stay red. Your sensor must be running. One self-check every 10 minutes.${d.variant ? " Your machine must be on and connected, and the tunnel addresses above up to date." : ""}</p>
       <button id="mpRun" class="s-big">Run self-check</button>
       <div id="mpWait" class="mp-note"></div>
       <div id="mpResults">${mpResultsHtml(d.last)}</div>

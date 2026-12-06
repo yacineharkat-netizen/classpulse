@@ -1,16 +1,20 @@
-(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.4.7"; // file version, checked by common.js
-// v33.4.7 (teacher console): the mini-project of a class (Edge & Cloud, lot 1).
+(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.4.8"; // file version, checked by common.js
+// v33.4.7 / v33.4.8 (teacher console): the mini-project of a class (Edge & Cloud, lots 1 and 2).
 // - « Mini-project » tab of the class: create it (title, subject, end of the 3 phases); every student gets his settings
 //   (code XXXX-XXXX, threshold T, password of the « classpulse » MQTT account);
 // - one row per student: settings, « without Azure » variant (date, reason), addresses typed by the student, last check,
-//   checks 1-5 as dots; sort, filters (not passing, late, no address, variant);
+//   checks 1-13 as dots (v33.4.8; grey dashed = does not apply to the variant); sort, filters (not passing, late, no address, variant);
 // - « Run phase 1 check »: checks 1-5 for the whole class (queue, 3 at a time), then the list of those who do not pass;
+//   v33.4.8: « Run full check »: checks 1-13 (kind phase2); the « Check » button of a row runs the full check;
 //   Excel export. The checks are done by the Edge Function « miniproject-check » (common.js: mpInvoke).
 // - the student panel (drawer) shows his mini-project line and the variant box.
 
 const MP = { data: null, classId: null, filter: "", sort: "name", search: "", showPw: false, queue: null };
-const MP_CHECKS = [1, 2, 3, 4, 5];
-const MP_LABELS = { 1: "Broker reachable", 2: "Anonymous refused", 3: "classpulse account", 4: "Sensor alive", 5: "API format" };
+const MP_CHECKS = [1, 2, 3, 4, 5];                         // phase 1
+const MP_ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];   // lot 2 (14, the reboot, comes with lot 3)
+const MP_LABELS = { 1: "Broker reachable", 2: "Anonymous refused", 3: "classpulse account", 4: "Sensor alive", 5: "API format",
+  6: "Challenge value", 7: "Statistics", 8: "Alert", 9: "TLS 8883", 10: "Rights (ACL)", 11: "Port 1883 closed", 12: "API in HTTPS", 13: "SSH closed" };
+const MP_VM_ONLY = [9, 11, 12, 13];   // do not apply to the tunnel variant
 
 if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.class.includes("miniproject")) SPACE_TABS.class.push("miniproject");
 if (typeof TAB_LABEL !== "undefined") TAB_LABEL.miniproject = "Mini-project";
@@ -29,14 +33,30 @@ const mpDateOut = (v) => v ? new Date(v + "T23:59:00").toISOString() : null;   /
 function mpResult(run, id) { return run && run.results ? run.results.find((r) => r.id === id) : null; }
 // passing = the 5 checks of phase 1 green on the last finished run
 function mpPassing(row) { const r = row.last; return !!(r && r.status === "done" && MP_CHECKS.every((i) => (mpResult(r, i) || {}).ok)); }
+// every check that applies to the student is green on his last finished run of checks 1-13
+function mpFull(row) { const r = row.last; return !!(r && r.status === "done" && r.kind !== "phase1" && MP_ALL.every((i) => { const x = mpResult(r, i); return x && (x.ok || x.na); })); }
 function mpScore(row) { const r = row.last; return r && r.results ? MP_CHECKS.filter((i) => (mpResult(r, i) || {}).ok).length : -1; }
 function mpLate(row) { const m = MP.data && MP.data.miniproject; return !!(m && m.phase1_end && new Date(m.phase1_end) < new Date() && !mpPassing(row)); }
 function mpDots(run) {
   if (!run) return `<span class="muted small-t">never checked</span>`;
   if (run.status === "running") return `<span class="mp-run">checking…</span>`;
   if (run.status === "error") return `<span class="chip red" title="${esc(run.error || "")}">error</span>`;
-  return `<span class="mp-dots">${MP_CHECKS.map((i) => { const r = mpResult(run, i);
-    return `<span class="mp-dot ${r ? (r.ok ? "ok" : "ko") : "na"}" title="${i}. ${esc(MP_LABELS[i])}: ${esc(r ? r.detail : "not reached")}">${i}</span>`; }).join("")}</span>`;
+  const ids = run.kind === "phase1" ? MP_CHECKS : MP_ALL;
+  return `<span class="mp-dots wide">${ids.map((i) => { const r = mpResult(run, i);
+    return `<span class="mp-dot sm ${r && r.na ? "skip" : r ? (r.ok ? "ok" : "ko") : "na"}" title="${i}. ${esc(MP_LABELS[i])}: ${esc(r ? r.detail : "not reached")}">${i}</span>`; }).join("")}</span>`;
+}
+// the automatic mark of a run, on 20: points of the checks passed over the points of the checks that apply to the student
+// (the tunnel variant has no TLS, port, HTTPS and SSH checks: the same ceiling of 20 for everybody). Checks 1-13 for now.
+function mpMark(row, run) {
+  const m = MP.data && MP.data.miniproject; if (!m || !run || run.status !== "done") return null;
+  const pts = m.points || {};
+  let got = 0, tot = 0;
+  MP_ALL.forEach((i) => {
+    if (row.variant && MP_VM_ONLY.includes(i)) return;
+    const w = Number(pts[i] != null ? pts[i] : 1); tot += w;
+    const r = mpResult(run, i); if (r && r.ok && !r.na) got += w;
+  });
+  return tot ? { got, tot, on20: Math.round(2000 * got / tot) / 100 } : null;
 }
 function mpAddr(row) {
   if (row.variant) return row.tunnel_broker ? `<span class="small-t">wss://${esc(row.tunnel_broker)}<br>${esc(row.tunnel_api)}</span>` : `<span class="muted small-t">no tunnel address</span>`;
@@ -105,7 +125,8 @@ function mpRender() {
   }
   const all = d.students || [];
   const n = { all: all.length, failing: all.filter((r) => !mpPassing(r)).length, late: all.filter(mpLate).length,
-    noaddr: all.filter((r) => !r.has_target).length, variant: all.filter((r) => r.variant).length, passing: all.filter(mpPassing).length };
+    noaddr: all.filter((r) => !r.has_target).length, variant: all.filter((r) => r.variant).length, passing: all.filter(mpPassing).length,
+    full: all.filter(mpFull).length };
   const phases = [["Phase 1", m.phase1_end], ["Phase 2", m.phase2_end], ["Phase 3", m.phase3_end]].filter((x) => x[1])
     .map((x) => `${x[0]} ends ${esc(mpDay(x[1]))}`).join(" · ");
   const rows = mpRows();
@@ -115,7 +136,7 @@ function mpRender() {
         <span class="muted small-t">${phases || "no date yet"}</span></div>
       <details id="mpSetDetails"><summary class="small-t">Settings of the mini-project</summary>${mpSettingsForm(m)}
         <div class="row" style="margin-top:6px"><button id="mpSaveBtn" class="btn gr sm">Save</button></div></details>
-      <div class="mp-kpis"><div><span>Students</span><strong>${n.all}</strong></div><div><span>Checks 1-5 green</span><strong>${n.passing}</strong></div>
+      <div class="mp-kpis"><div><span>Students</span><strong>${n.all}</strong></div><div><span>Checks 1-5 green</span><strong>${n.passing}</strong></div><div><span>All checks green</span><strong>${n.full}</strong></div>
         <div><span>No address yet</span><strong>${n.noaddr}</strong></div><div><span>Variant granted</span><strong>${n.variant}</strong></div></div>
     </div>
     <div class="card">
@@ -125,11 +146,12 @@ function mpRender() {
           .map(([k, l, c]) => `<button class="pill ${MP.filter === k ? "on" : ""}" data-mpf="${k}">${l} (${c})</button>`).join("")}</span>
         <span class="grow"></span>
         <label class="tick small-t" style="margin:0"><input type="checkbox" id="mpShowPw" style="width:auto" ${MP.showPw ? "checked" : ""}> passwords</label>
-        <button id="mpRunAll" class="btn gr sm">▶ Run phase 1 check</button>
+        <button id="mpRunAll" class="btn gr sm" title="Checks 1-5 for every student with addresses">▶ Run phase 1 check</button>
+        <button id="mpRunFull" class="btn gr sm" title="Checks 1-13 for every student with addresses (about 2 to 3 minutes each, 3 at a time)">▶ Run full check</button>
         <button id="mpExport" class="btn sec sm">⬇ Excel</button></div>
       <div id="mpQueue" class="${MP.queue ? "" : "hidden"} mp-queue"></div>
       <div class="mp-scroll"><table class="mp-table"><thead><tr>${th("name", "Student")}${th("group", "Group")}<th>Code · T</th><th>classpulse password</th>
-          <th title="« Without Azure » variant granted (teacher only)">Variant</th><th>Addresses</th>${th("last", "Last check")}${th("result", "Checks 1-5")}<th></th></tr></thead>
+          <th title="« Without Azure » variant granted (teacher only)">Variant</th><th>Addresses</th>${th("last", "Last check")}${th("result", "Checks")}<th></th></tr></thead>
         <tbody>${rows.map((r) => `<tr data-mpst="${r.student_id}" class="${mpLate(r) ? "mp-late" : ""}">
           <td><button class="lnk" data-mpopen="${r.student_id}"><strong>${esc(r.last_name)}</strong> ${esc(r.first_name)}</button><div class="muted small-t">${esc(r.matricule)}</div></td>
           <td class="small-t">${esc([r.td_group, r.tp_group].filter(Boolean).join(" · "))}</td>
@@ -138,13 +160,14 @@ function mpRender() {
           <td><label class="tick" style="margin:0" title="${r.variant ? esc("Granted " + mpDay(r.variant_at) + (r.variant_reason ? ": " + r.variant_reason : "")) : "Not granted"}">
             <input type="checkbox" data-mpvar="${r.student_id}" ${r.variant ? "checked" : ""} style="width:auto"> ${r.variant ? `<span class="muted small-t">${esc(mpDay(r.variant_at))}</span>` : ""}</label></td>
           <td>${mpAddr(r)}</td>
-          <td class="small-t">${r.last ? esc(mpWhen(r.last.started_at)) + `<div class="muted">${r.last.kind === "self" ? "self-check" : r.last.kind === "phase1" ? "phase 1 (you)" : esc(r.last.kind)} · ${r.self_runs} self</div>` : "—"}</td>
-          <td>${mpDots(r.last)}</td>
-          <td style="white-space:nowrap"><button class="btn sec sm" data-mprun="${r.student_id}" ${r.has_target ? "" : "disabled"} title="Run checks 1-5 now">Check</button>
+          <td class="small-t">${r.last ? esc(mpWhen(r.last.started_at)) + `<div class="muted">${r.last.kind === "self" ? "self-check" : r.last.kind === "phase1" ? "phase 1 (you)" : r.last.kind === "phase2" ? "full check (you)" : esc(r.last.kind)} · ${r.self_runs} self</div>` : "—"}</td>
+          <td>${mpDots(r.last)}${(() => { const k = mpMark(r, r.last); return k ? `<div class="small-t muted" title="Points of the checks passed over the points that apply (provisional, checks 1-13)">${k.got} / ${k.tot} · ${k.on20} / 20</div>` : ""; })()}</td>
+          <td style="white-space:nowrap"><button class="btn sec sm" data-mprun="${r.student_id}" ${r.has_target ? "" : "disabled"} title="Run the full check (1-13) now, about 2 to 3 minutes">Check</button>
             <button class="btn sec sm" data-mpregen="${r.student_id}" title="New code, threshold and password">Regenerate</button></td></tr>`).join("")
           || `<tr><td colspan="9" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
-      <p class="muted small-t">Dots: green = passed, red = failed (hover for the diagnosis), grey = not reached. « Late »: phase 1 is over and checks 1-5 are not all green.
-        The variant box is seen by you only; with the variant, ClassPulse checks the tunnel addresses (MQTT over wss on 443).</p>
+      <p class="muted small-t">Dots: green = passed, red = failed (hover for the diagnosis), grey = not reached, grey dashed = does not apply (tunnel variant: TLS, port 1883, HTTPS, SSH).
+        « Late »: phase 1 is over and checks 1-5 are not all green. Under the dots: points passed / points that apply, and the provisional mark on 20 (checks 1-13; the same ceiling of 20 for the variant).
+        The variant box is seen by you only; with the variant, ClassPulse checks the tunnel addresses (MQTT over wss on 443) and shows the student his guide.</p>
     </div>`;
   if (MP.queue) mpQueueRender();
   $("mpSaveBtn").onclick = () => mpSave(false);
@@ -155,13 +178,20 @@ function mpRender() {
   box.querySelectorAll("[data-mpopen]").forEach((b) => b.onclick = () => window.openDrawer && window.openDrawer(b.dataset.mpopen));
   box.querySelectorAll("[data-mpvar]").forEach((b) => b.onchange = () => mpSetVariant(b.dataset.mpvar, b.checked, b));
   box.querySelectorAll("[data-mpregen]").forEach((b) => b.onclick = () => mpRegenerate(b.dataset.mpregen));
-  box.querySelectorAll("[data-mprun]").forEach((b) => b.onclick = () => mpRunQueue([b.dataset.mprun]));
+  box.querySelectorAll("[data-mprun]").forEach((b) => b.onclick = () => mpRunQueue([b.dataset.mprun], false, "phase2"));
   $("mpRunAll").onclick = () => {
     const ids = (MP.data.students || []).filter((r) => r.has_target).map((r) => r.student_id);
     const none = (MP.data.students || []).length - ids.length;
     if (!ids.length) { toast("No student has typed his addresses yet.", "error"); return; }
     if (!confirm(`Run checks 1-5 for ${ids.length} student(s)${none ? ` (${none} without address are listed as failing)` : ""}? About ${Math.ceil(ids.length / 3) * 1.5} minutes; keep this page open.`)) return;
-    mpRunQueue(ids, true);
+    mpRunQueue(ids, true, "phase1");
+  };
+  $("mpRunFull").onclick = () => {
+    const ids = (MP.data.students || []).filter((r) => r.has_target).map((r) => r.student_id);
+    const none = (MP.data.students || []).length - ids.length;
+    if (!ids.length) { toast("No student has typed his addresses yet.", "error"); return; }
+    if (!confirm(`Run the full check (1-13) for ${ids.length} student(s)${none ? ` (${none} without address are listed as failing)` : ""}? About ${Math.ceil(ids.length / 3 * 2.5)} minutes (3 at a time); keep this page open.`)) return;
+    mpRunQueue(ids, true, "phase2");
   };
   $("mpExport").onclick = mpExport;
 }
@@ -189,10 +219,11 @@ async function mpRegenerate(studentId) {
 }
 
 // ------------------------------------------------------------------ checks run by the teacher (queue, 3 at a time)
-async function mpRunQueue(ids, phase1All) {
+async function mpRunQueue(ids, whole, kind) {
+  const phase1All = whole;
   if (MP.queue && MP.queue.running) { toast("A check is already running: wait for the end.", "error"); return; }
   const cls = classId;
-  const Q = MP.queue = { running: true, all: !!phase1All, total: ids.length, done: 0, items: ids.map((id) => ({ id, state: "waiting", run: null, error: "" })) };
+  const Q = MP.queue = { running: true, all: !!phase1All, kind: kind || "phase1", total: ids.length, done: 0, items: ids.map((id) => ({ id, state: "waiting", run: null, error: "" })) };
   mpQueueRender();
   const worker = async () => {
     for (;;) {
@@ -200,15 +231,15 @@ async function mpRunQueue(ids, phase1All) {
       if (!it || MP.queue !== Q) return;
       it.state = "starting"; mpQueueRender();
       try {
-        const r = await mpInvoke({ class_id: cls, student_id: it.id, kind: "phase1" });
+        const r = await mpInvoke({ class_id: cls, student_id: it.id, kind: Q.kind });
         it.runId = r.run_id; it.state = "running"; mpQueueRender();
         const t0 = Date.now();
-        while (Date.now() - t0 < 240000) {
+        while (Date.now() - t0 < 300000) {
           await new Promise((res) => setTimeout(res, 4000));
           const x = (await rpc("t_mp_runs", { p_class: cls, p_ids: [it.runId] }))[0];
           if (x && x.run && x.run.status !== "running") { it.run = x.run; break; }
         }
-        it.state = it.run ? "done" : "error"; if (!it.run) it.error = "no result after 4 minutes";
+        it.state = it.run ? "done" : "error"; if (!it.run) it.error = "no result after 5 minutes";
       } catch (e) { it.state = "error"; it.error = e.message; }
       Q.done++; mpQueueRender();
     }
@@ -229,12 +260,15 @@ function mpQueueRender() {
       <div class="small-t"><strong>${Q.done} / ${Q.total}</strong> checked${now.length ? " · now: " + now.join(", ") : ""}. Keep this page open.</div>`;
     return;
   }
-  const failed = Q.items.filter((x) => x.state === "error" || !(x.run && MP_CHECKS.every((i) => (mpResult(x.run, i) || {}).ok)));
+  const full = Q.kind !== "phase1", wanted = full ? MP_ALL : MP_CHECKS;
+  const applies = (id, i) => { const r = (MP.data.students || []).find((x) => x.student_id === id); return !(full && r && r.variant && MP_VM_ONLY.includes(i)); };
+  const passes = (x) => x.state === "done" && x.run && wanted.every((i) => !applies(x.id, i) || (mpResult(x.run, i) || {}).ok);
+  const failed = Q.items.filter((x) => !passes(x));
   const noaddr = Q.all ? (MP.data.students || []).filter((r) => !r.has_target) : [];
-  box.innerHTML = `<div class="row" style="justify-content:space-between"><strong>${Q.all ? "Phase 1 check" : "Check"} finished: ${Q.total - failed.length} / ${Q.total} pass checks 1-5.</strong>
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><strong>${Q.all ? (full ? "Full check" : "Phase 1 check") : "Check"} finished: ${Q.total - failed.length} / ${Q.total} pass checks 1-${wanted.length}.</strong>
       <button class="btn sec sm" id="mpQueueClose">Close</button></div>
     ${failed.length || noaddr.length ? `<div class="small-t" style="margin-top:4px">Not passing:</div><ul class="mp-fail">${failed.map((x) =>
-      `<li><strong>${esc(name(x.id))}</strong> — ${x.state === "error" ? esc(x.error) : MP_CHECKS.filter((i) => !(mpResult(x.run, i) || {}).ok)
+      `<li><strong>${esc(name(x.id))}</strong> — ${x.state === "error" ? esc(x.error) : wanted.filter((i) => applies(x.id, i) && !(mpResult(x.run, i) || {}).ok)
         .map((i) => `${i}. ${esc(MP_LABELS[i])}${mpResult(x.run, i) ? " (" + esc(mpResult(x.run, i).detail) + ")" : ""}`).join("; ")}</li>`).join("")}
       ${noaddr.map((r) => `<li><strong>${esc(r.last_name + " " + r.first_name)}</strong> — no address typed</li>`).join("")}</ul>` : ""}`;
   $("mpQueueClose").onclick = () => { MP.queue = null; box.classList.add("hidden"); };
@@ -244,15 +278,18 @@ function mpQueueRender() {
 function mpExport() {
   const d = MP.data;
   const head = ["Student number", "Last name", "First name", "TD", "TP", "Code", "Threshold T", "Variant", "Variant granted", "Reason",
-    "Broker", "API", "Last check", "Kind", "Self-checks", ...MP_CHECKS.map((i) => `${i}. ${MP_LABELS[i]}`), "Checks 1-5 passed", "Late", "Diagnosis"];
+    "Broker", "API", "Last check", "Kind", "Self-checks", ...MP_ALL.map((i) => `${i}. ${MP_LABELS[i]}`), "Checks passed", "Points passed", "Points that apply",
+    "Mark on 20 (checks 1-13, provisional)", "Late", "Diagnosis"];
   const rows = mpRows().map((r) => {
     const run = r.last && r.last.status === "done" ? r.last : null;
+    const k = mpMark(r, run);
     return [r.matricule, r.last_name, r.first_name, r.td_group || "", r.tp_group || "", r.code, Number(r.threshold), r.variant ? "yes" : "", r.variant ? mpDay(r.variant_at) : "", r.variant_reason || "",
       r.variant ? (r.tunnel_broker ? "wss://" + r.tunnel_broker : "") : (r.broker_host ? r.broker_host + ":" + r.broker_port : ""), r.variant ? r.tunnel_api : r.api_url,
       r.last ? mpWhen(r.last.started_at) : "", r.last ? r.last.kind : "", r.self_runs,
-      ...MP_CHECKS.map((i) => { const x = mpResult(run, i); return x ? (x.ok ? "ok" : "failed") : ""; }),
-      run ? MP_CHECKS.filter((i) => (mpResult(run, i) || {}).ok).length : "", mpLate(r) ? "yes" : "",
-      run ? run.results.filter((x) => !x.ok).map((x) => `${x.id}: ${x.detail}`).join(" | ") : (r.last && r.last.error) || ""];
+      ...MP_ALL.map((i) => { const x = mpResult(run, i); return x ? (x.na ? "n/a" : x.ok ? "ok" : "failed") : ""; }),
+      run ? MP_ALL.filter((i) => { const x = mpResult(run, i); return x && x.ok && !x.na; }).length : "",
+      k ? k.got : "", k ? k.tot : "", k ? k.on20 : "", mpLate(r) ? "yes" : "",
+      run ? run.results.filter((x) => !x.ok && !x.na).map((x) => `${x.id}: ${x.detail}`).join(" | ") : (r.last && r.last.error) || ""];
   });
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
