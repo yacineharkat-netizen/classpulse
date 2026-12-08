@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["grading.js"] = "33.4.8"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["grading.js"] = "33.4.9"; // file version, checked by common.js
 // v33: final mark of a class. One evaluation column = a quiz / test / TP, or a column typed in the app (exam, project, oral…).
 // v33.2: in a unit (TP1) the quizzes are grouped by UNIT, whatever their title (the same quiz reused, or one quiz per
 // sub-group): the n-th graded quiz of each pass (attendance run) goes to column n (« TP1 · test 2 »). A quiz concerns only
@@ -19,7 +19,7 @@ const GRADE = (() => {
     if (unit) return unit + " · " + (lab || "quiz " + n);
     return lab ? lab + " · " + (q.session_title || ses.title || q.title) : q.title;
   };
-  const PART_LABEL = { exam: "Exam", project: "Project", tp: "TP", td: "TD", quiz: "Quizzes and tests", attendance: "Attendance", bonus: "Bonus" };
+  const PART_LABEL = { exam: "Exam", project: "Project", tp: "TP", td: "TD", quiz: "Quizzes and tests", attendance: "Attendance", bonus: "Bonus", free: "Free" };
   const PART_OF_BONUS = { quiz: "course", tp: "tp", td: "td" };   // bonus category added to each part
   const MODELS = {
     td: { label: "With TD", weights: { exam: 50, project: 15, tp: 15, td: 10, quiz: 10, attendance: 5 }, on: { exam: true, project: true, tp: true, td: true, quiz: true, attendance: false } },
@@ -31,6 +31,7 @@ const GRADE = (() => {
     att_w: { course: 1, td: 1, tp: 1 },   // v33.4.6: relative weight of the sessions of each type inside the attendance part
     best: { quiz: 0, tp: 0, td: 0 }, bonus_on: { course: true, td: true, tp: true }, bonus_mode: "add", bonus_cap: 2, bonus_factor: 4,
     step: 0.25, show_detail: true,
+    col_w: {},   // v33.4.9: weight of a column: inside its part (relative; the page shows it as a share of the part), or, for a « free » column, its own % of the final mark
   };
   const clone = (o) => JSON.parse(JSON.stringify(o));
   function settings(raw) {
@@ -178,9 +179,22 @@ const GRADE = (() => {
     const bonus = {}; (d.bonuses || []).forEach((b) => { bonus[b.student_id + "|" + b.category] = Number(b.points); });
     const bonusOf = (st) => ({ course: bonus[st.id + "|course"] || 0, td: bonus[st.id + "|td"] || 0, tp: bonus[st.id + "|tp"] || 0 });
 
+    // v33.4.9: weight of each column inside its part (default: equal shares; a column added later takes the average of the others)
+    PARTS.forEach((p) => {
+      if (p === "attendance") return;
+      const cs = cols.filter((c) => c.counts && c.part === p);
+      const def = cs.map((c) => S.col_w[c.key]).filter((x) => x !== undefined && x !== null && x !== "" && Number(x) >= 0).map(Number);
+      const dv = def.length ? def.reduce((a, b) => a + b, 0) / def.length : 1;
+      let ws = cs.map((c) => (S.col_w[c.key] !== undefined && S.col_w[c.key] !== null && S.col_w[c.key] !== "" && Number(S.col_w[c.key]) >= 0 ? Number(S.col_w[c.key]) : dv));
+      if (!(ws.reduce((a, b) => a + b, 0) > 0)) ws = cs.map(() => 1);
+      const t = ws.reduce((a, b) => a + b, 0);
+      cs.forEach((c, i) => { c.w = ws[i]; c.share = (ws[i] / t) * 100; c.custom = cs.some((x) => S.col_w[x.key] !== undefined); });
+    });
+    const freeCols = cols.filter((c) => c.counts && c.part === "free");   // v33.4.9: « free » columns: each has its own % of the final mark
+    const freeW = (c) => Math.max(0, Number(S.col_w[c.key] || 0));
     const sep = S.bonus_mode === "sep";
     const active = PARTS.filter((p) => S.on[p]).concat(sep ? ["bonus"] : []);
-    const wSum = active.reduce((a, p) => a + Number(S.weights[p] || 0), 0);
+    const wSum = active.reduce((a, p) => a + Number(S.weights[p] || 0), 0) + freeCols.reduce((a, c) => a + freeW(c), 0);
     const compute = (st) => {
       const cells = cols.map((c) => cell(c, st)), bo = bonusOf(st), parts = {};
       PARTS.forEach((p) => {
@@ -188,11 +202,13 @@ const GRADE = (() => {
         const mine = cols.map((c, i) => ({ c, x: cells[i] })).filter(({ c }) => c.counts && c.part === p);
         const vals = mine.filter(({ x }) => x.st === "mark" || x.st === "abs").map(({ c, x }) => ({ c, n: (x.v / c.scale) * 20 })).sort((a, b) => b.n - a.n);
         const N = Number(S.best[p] || 0), kept = N ? vals.slice(0, N) : vals, dropped = N ? vals.slice(N) : [];
-        let n = kept.length ? kept.reduce((a, x) => a + x.n, 0) / kept.length : null, add = 0;
+        const tw = kept.reduce((a, x) => a + x.c.w, 0);
+        const weighted = kept.some((x) => x.c.custom);
+        let n = kept.length ? (tw > 0 ? kept.reduce((a, x) => a + x.n * x.c.w, 0) / tw : kept.reduce((a, x) => a + x.n, 0) / kept.length) : null, add = 0;
         const cat = PART_OF_BONUS[p];
         if (n != null && !sep && cat && S.bonus_on[cat]) { add = Math.min(Number(S.bonus_cap), bo[cat]); n = Math.min(20, n + add); }
         const notes = [];
-        if (kept.length) notes.push("mean of " + kept.length);
+        if (kept.length) notes.push((weighted ? "weighted mean of " : "mean of ") + kept.length);
         const exc = mine.filter(({ x }) => x.st === "exc").map(({ c }) => c.title); if (exc.length) notes.push("excused: " + exc.join(", "));
         const abs = mine.filter(({ x }) => x.st === "abs" && !x.noans).map(({ c }) => c.title); if (abs.length) notes.push("absent (0): " + abs.join(", "));
         const noans = mine.filter(({ x }) => x.st === "abs" && x.noans).map(({ c }) => c.title); if (noans.length) notes.push("no answer (0): " + noans.join(", "));
@@ -202,21 +218,27 @@ const GRADE = (() => {
       });
       const bt = (S.bonus_on.course ? bo.course : 0) + (S.bonus_on.td ? bo.td : 0) + (S.bonus_on.tp ? bo.tp : 0);
       parts.bonus = { n: Math.min(20, bt * Number(S.bonus_factor || 4)), notes: fmt(bt) + " point(s) × " + S.bonus_factor };
-      const used = active.filter((p) => parts[p].n != null && Number(S.weights[p]) > 0), ws = used.reduce((a, p) => a + Number(S.weights[p]), 0);
-      const raw = ws ? used.reduce((a, p) => a + Number(S.weights[p]) * parts[p].n, 0) / ws : null;
+      const free = freeCols.map((c) => {
+        const x = cells[cols.indexOf(c)], n = x.st === "mark" || x.st === "abs" ? (x.v / c.scale) * 20 : null;
+        return { key: c.key, c, label: c.title, weight: freeW(c), n, notes: x.st === "abs" ? "absent (0)" : x.st === "exc" ? "excused (left out)" : n == null ? "no mark" : "own weight" };
+      });
+      const used = active.filter((p) => parts[p].n != null && Number(S.weights[p]) > 0), usedFree = free.filter((f) => f.n != null && f.weight > 0);
+      const ws = used.reduce((a, p) => a + Number(S.weights[p]), 0) + usedFree.reduce((a, f) => a + f.weight, 0);
+      const raw = ws ? (used.reduce((a, p) => a + Number(S.weights[p]) * parts[p].n, 0) + usedFree.reduce((a, f) => a + f.weight * f.n, 0)) / ws : null;
       const step = Number(S.step) > 0 ? Number(S.step) : 0.01;
       const final = raw == null ? null : r2(Math.round(raw / step) * step);
-      const detail = active.map((p) => ({ part: p, label: PART_LABEL[p], weight: Number(S.weights[p]), mark: parts[p].n == null ? null : r2(parts[p].n), notes: parts[p].notes }));
-      return { cells, parts, final, detail, bonus: bo };
+      const detail = active.map((p) => ({ part: p, label: PART_LABEL[p], weight: Number(S.weights[p]), mark: parts[p].n == null ? null : r2(parts[p].n), notes: parts[p].notes }))
+        .concat(free.map((f) => ({ part: "free", label: f.label, weight: f.weight, mark: f.n == null ? null : r2(f.n), notes: f.notes })));
+      return { cells, parts, free, final, detail, bonus: bo };
     };
     const rows = d.students.map((st) => Object.assign({ st }, compute(st)));
     const finals = rows.map((r) => r.final).filter((x) => x != null);
     const stats = finals.length ? { mean: r2(finals.reduce((a, b) => a + b, 0) / finals.length), pass: finals.filter((x) => x >= 10).length,
       count: finals.length, min: Math.min(...finals), max: Math.max(...finals) } : null;
-    const formula = "Final = " + active.map((p) => S.weights[p] + " % " + PART_LABEL[p]).join(" + ")
+    const formula = "Final = " + active.map((p) => S.weights[p] + " % " + PART_LABEL[p]).concat(freeCols.map((c) => freeW(c) + " % " + c.title)).join(" + ")
       + PARTS.filter((p) => S.on[p] && Number(S.best[p])).map((p) => " · " + PART_LABEL[p] + ": " + S.best[p] + " best").join("")
       + (sep ? "" : " · bonus added (at most +" + S.bonus_cap + ")") + " · rounded to " + S.step;
-    return { S, cols, rows, stats, active, wSum, formula, cell, sep };
+    return { S, cols, rows, stats, active, freeCols, wSum, formula, cell, sep };
   }
   const nameOf = (q) => colTitle(q, String(q.unit || "").toUpperCase(), Math.max(1, Number(q.pass_index) || 1), false, { title: q.session });
   return { nameOf, attendanceNote: null, PARTS, PART_LABEL, CAT_LABEL, CAT_NAMES, MODELS, DEFAULTS, settings, build, fmt, r2 };

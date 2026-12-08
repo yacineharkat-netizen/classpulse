@@ -1,5 +1,5 @@
 /* ClassPulse - shared styles */
-:root { --cp-version: "33.4.8";
+:root { --cp-version: "33.4.9";
   --navy: #0B2545; --navy2: #13315C; --ice: #E8F0F7; --ice2: #C9DCEB; --ink: #1B2430; --muted: #5A6B7D;
   --orange: #E8741E; --teal: #1B7F8C; --green: #2E7D4F; --red: #B83227; --white: #FFFFFF;
 }
@@ -1300,7 +1300,7 @@ body.v33s { background: #F5F8FB; }
 .rq-ticks { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
 .rq-ticks label.tick { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0; }
 .rq-ticks input[type=checkbox] { width: auto; margin: 0; }
-/* v33.4.8: mini-project lot 2 (levels of the self-check, guide of the variant, teacher dots) */
+/* v33.4.9: mini-project lot 2 (levels of the self-check, guide of the variant, teacher dots) */
 .mp-level { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #5A6B7D; margin: 12px 0 2px; }
 .mp-guide { font-size: 14px; line-height: 1.45; margin-top: 8px; }
 .mp-guide h3 { font-size: 17px; margin: 6px 0; } .mp-guide h4 { font-size: 15px; margin: 14px 0 4px; }

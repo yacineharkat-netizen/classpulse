@@ -1,11 +1,11 @@
-(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.4.8"; // file version, checked by common.js
-// v33.4.7 / v33.4.8 (teacher console): the mini-project of a class (Edge & Cloud, lots 1 and 2).
+(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.4.9"; // file version, checked by common.js
+// v33.4.7 / v33.4.9 (teacher console): the mini-project of a class (Edge & Cloud, lots 1 and 2).
 // - « Mini-project » tab of the class: create it (title, subject, end of the 3 phases); every student gets his settings
 //   (code XXXX-XXXX, threshold T, password of the « classpulse » MQTT account);
 // - one row per student: settings, « without Azure » variant (date, reason), addresses typed by the student, last check,
-//   checks 1-13 as dots (v33.4.8; grey dashed = does not apply to the variant); sort, filters (not passing, late, no address, variant);
+//   checks 1-13 as dots (v33.4.9; grey dashed = does not apply to the variant); sort, filters (not passing, late, no address, variant);
 // - « Run phase 1 check »: checks 1-5 for the whole class (queue, 3 at a time), then the list of those who do not pass;
-//   v33.4.8: « Run full check »: checks 1-13 (kind phase2); the « Check » button of a row runs the full check;
+//   v33.4.9: « Run full check »: checks 1-13 (kind phase2); the « Check » button of a row runs the full check;
 //   Excel export. The checks are done by the Edge Function « miniproject-check » (common.js: mpInvoke).
 // - the student panel (drawer) shows his mini-project line and the variant box.
 
@@ -148,6 +148,7 @@ function mpRender() {
         <label class="tick small-t" style="margin:0"><input type="checkbox" id="mpShowPw" style="width:auto" ${MP.showPw ? "checked" : ""}> passwords</label>
         <button id="mpRunAll" class="btn gr sm" title="Checks 1-5 for every student with addresses">▶ Run phase 1 check</button>
         <button id="mpRunFull" class="btn gr sm" title="Checks 1-13 for every student with addresses (about 2 to 3 minutes each, 3 at a time)">▶ Run full check</button>
+        <button id="mpToResults" class="btn sec sm" title="Put the mini-project marks (on 20) in the Results of the class, as a column that counts like a TP, a project… or with its own %">→ Results</button>
         <button id="mpExport" class="btn sec sm">⬇ Excel</button></div>
       <div id="mpQueue" class="${MP.queue ? "" : "hidden"} mp-queue"></div>
       <div class="mp-scroll"><table class="mp-table"><thead><tr>${th("name", "Student")}${th("group", "Group")}<th>Code · T</th><th>classpulse password</th>
@@ -194,6 +195,34 @@ function mpRender() {
     mpRunQueue(ids, true, "phase2");
   };
   $("mpExport").onclick = mpExport;
+  $("mpToResults").onclick = mpToResults;
+}
+
+// v33.4.9: the mini-project marks become a column of the Results (typed column), counted like a TP, a project… or as a « free » column
+// with its own % of the final mark (set on the Final mark page). The mark is the automatic mark on 20 of the last full check of each student.
+async function mpToResults() {
+  const rows = mpRows();
+  const done = rows.filter((r) => r.last && r.last.status === "done" && r.last.kind !== "phase1");
+  if (!done.length) { toast("No full check yet: run the full check first.", "error"); return; }
+  const title = prompt("Name of the column in the Results:", "Mini-project");
+  if (title === null || !title.trim()) return;
+  const part = prompt("It counts as (tp, project, exam, quiz, td, or free = its own % of the final mark):", "tp");
+  if (part === null) return;
+  const comp = String(part).trim().toLowerCase();
+  if (!["tp", "project", "exam", "quiz", "td", "free"].includes(comp)) { toast("Choose: tp, project, exam, quiz, td or free.", "error"); return; }
+  const missing = rows.length - done.length;
+  if (missing && !confirm(`${missing} student(s) have no full check: they get 0 (absent). Continue?`)) return;
+  try {
+    const g = await rpc("t_grading", { p_class: classId });
+    const old = (g.items || []).find((i) => i.title === title.trim());
+    const id = await rpc("t_grade_item_save", { p_class: classId, p_id: old ? old.id : null, p_title: title.trim(), p_component: comp, p_scale: 20, p_date: null });
+    const out = rows.map((r) => {
+      const run = r.last && r.last.status === "done" && r.last.kind !== "phase1" ? r.last : null, k = mpMark(r, run);
+      return k ? { student_id: r.student_id, status: "mark", mark: k.on20 } : { student_id: r.student_id, status: "abs" };
+    });
+    await rpc("t_grade_marks_save", { p_item: id, p_rows: out, p_reason: "mini-project, full check" });
+    toast(`Column « ${title.trim()} » ${old ? "updated" : "created"} in the Results (${done.length} mark(s)).${comp === "free" ? " Give it its % on the Final mark page." : ""}`, "ok");
+  } catch (e) { toast(e.message, "error"); }
 }
 
 async function mpSetVariant(studentId, on, box) {

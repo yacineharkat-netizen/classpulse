@@ -1,9 +1,9 @@
-(window.CP_FILES = window.CP_FILES || {})["grades_teacher.js"] = "33.4.8"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["grades_teacher.js"] = "33.4.9"; // file version, checked by common.js
 // v33: Results space of the teacher: « Each quiz » (as before), « Marks » (every column, typed in the app or imported),
 // « Final mark » (the formula of the class) and « What students see » (opened and closed at any time, for a time).
 const GT = { raw: null, b: null, cid: null, entry: null, edit: null, saveTimer: null, busy: false };
 const RT_PAGES = ["marks", "formula", "vis", "quizzes"];
-const PART_OPTIONS = [["quiz", "Quizzes"], ["tp", "TP"], ["td", "TD"], ["exam", "Exam"], ["project", "Project"]];
+const PART_OPTIONS = [["quiz", "Quizzes"], ["tp", "TP"], ["td", "TD"], ["exam", "Exam"], ["project", "Project"], ["free", "Free (own %)"]];   // v33.4.9: free
 const VIS_DURS = [["", "until I take it back"], ["10", "10 min"], ["60", "1 h"], ["1440", "24 h"]];
 function gStore(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; }
 function rtCurrent() { const v = gStore("cp_rt"); return RT_PAGES.includes(v) ? v : "marks"; }
@@ -267,10 +267,10 @@ function itemDialog(item) {
   if (title === null || !title.trim()) return;
   const scale = prompt("Marked out of:", item ? String(item.scale) : "20");
   if (scale === null) return;
-  const part = prompt("Goes into (exam, project, tp, td, quiz):", item ? item.component : (/proj/i.test(title) ? "project" : "exam"));
+  const part = prompt("Goes into (exam, project, tp, td, quiz, free = its own % of the final mark):", item ? item.component : (/proj/i.test(title) ? "project" : "exam"));
   if (part === null) return;
   const comp = String(part).trim().toLowerCase();
-  if (!["exam", "project", "tp", "td", "quiz"].includes(comp)) { toast("Choose: exam, project, tp, td or quiz.", "error"); return; }
+  if (!["exam", "project", "tp", "td", "quiz", "free"].includes(comp)) { toast("Choose: exam, project, tp, td, quiz or free.", "error"); return; }
   rpc("t_grade_item_save", { p_class: classId, p_id: item ? item.id : null, p_title: title.trim(), p_component: comp, p_scale: Number(String(scale).replace(",", ".")) || 20, p_date: null })
     .then(async () => { toast(item ? "Column saved." : "Column added: click its title to type the marks.", "ok"); await loadGrades(); if (!item) { GT.entry = GT.b.cols.length - 1; GT.focusEntry = true; renderMarks(); } })
     .catch((e) => toast(e.message, "error"));
@@ -374,9 +374,9 @@ $("gExportAll").onclick = async () => {
     if (GT.b) {
       const items = GT.b.cols.filter((c) => c.type === "item");
       if (items.length) extra.push({ name: "Typed marks", rows: sheetFor(items, true) });
-      const head = ["Matricule", "Last name", "First name", ...GT.b.active.map((p) => `${GRADE.PART_LABEL[p]} (${GT.b.S.weights[p]} %)`), "Final /20"];
+      const head = ["Matricule", "Last name", "First name", ...GT.b.active.map((p) => `${GRADE.PART_LABEL[p]} (${GT.b.S.weights[p]} %)`), ...GT.b.freeCols.map((c) => `${c.title} (${GT.b.S.col_w[c.key] || 0} %)`), "Final /20"];
       extra.push({ name: "Final mark", rows: [head, ...GT.b.rows.map((r) => [r.st.matricule, r.st.last_name, r.st.first_name,
-        ...GT.b.active.map((p) => (r.parts[p].n == null ? "" : GRADE.r2(r.parts[p].n))), r.final == null ? "" : r.final])], formula: GT.b.formula });
+        ...GT.b.active.map((p) => (r.parts[p].n == null ? "" : GRADE.r2(r.parts[p].n))), ...r.free.map((f) => (f.n == null ? "" : GRADE.r2(f.n))), r.final == null ? "" : r.final])], formula: GT.b.formula });
     }
     downloadResults(exp, extra);
   } catch (e) { toast(e.message, "error"); }
@@ -408,10 +408,15 @@ function renderFormula() {
       ${on && p === "attendance" ? `<div class="row" style="gap:6px;align-items:center;margin:4px 0 0 26px"><span class="muted" style="font-size:12px">Share of each type:</span>
         ${[["course", "Course"], ["td", "TD"], ["tp", "TP"]].map(([k, l]) => `<label style="font-size:12px">${l} <input class="g-w" data-gattw="${k}" value="${(S.att_w || {})[k] ?? 1}" inputmode="numeric" ${ro ? "disabled" : ""}></label>`).join("")}
         <span class="muted" style="font-size:12px">(0 = not counted)</span></div>` : ""}
+      ${on && p !== "attendance" && p !== "bonus" && b.cols.filter((c) => c.counts && c.part === p).length > 1 ? `<div class="row" style="gap:8px;align-items:center;margin:4px 0 0 26px;flex-wrap:wrap"><span class="muted" style="font-size:12px">Share of each column in this part:</span>
+        ${b.cols.filter((c) => c.counts && c.part === p).map((c) => `<label style="font-size:12px">${esc(c.title)} <input class="g-w" data-gcw="${esc(c.key)}" value="${GRADE.r2(c.share)}" inputmode="decimal" ${ro ? "disabled" : ""}> %</label>`).join("")}
+        ${b.cols.some((c) => c.counts && c.part === p && c.custom) ? `<button class="small secondary" data-gcweq="${p}" ${ro ? "disabled" : ""}>Equal shares</button>` : ""}</div>` : ""}
       ${on && ["quiz", "tp", "td"].includes(p) ? `<div class="row" style="gap:4px;align-items:center;margin:4px 0 0 26px"><span class="muted" style="font-size:12px">Keep:</span>
         ${[0, 3, 4].map((n) => chip(Number(S.best[p]) === n, n ? n + " best" : "all", `data-gbest="${p}" data-n="${n}"`)).join("")}
         <input class="g-w" data-gbestin="${p}" value="${[0, 3, 4].includes(Number(S.best[p])) ? "" : S.best[p]}" placeholder="N" inputmode="numeric" ${ro ? "disabled" : ""}></div>` : ""}</div>`;
-  }).join("");
+  }).join("") + (b.freeCols.length ? `<div class="g-part"><strong>Free columns</strong><div class="muted" style="font-size:12px">Each one has its own % of the final mark (the total above includes them).</div>
+      ${b.freeCols.map((c) => `<div class="row" style="gap:6px;align-items:center;margin-top:4px"><span style="flex:1">${esc(c.title)} <span class="muted" style="font-size:12px">/${GRADE.fmt(c.scale)}</span></span>
+        <input class="g-w" data-gfw="${esc(c.key)}" value="${S.col_w[c.key] ?? 0}" inputmode="decimal" ${ro ? "disabled" : ""} aria-label="Weight ${esc(c.title)}"> %</div>`).join("")}</div>` : "");
   $("gSum").className = "g-sum " + (b.wSum === 100 ? "ok" : "no");
   $("gSum").textContent = b.wSum === 100 ? "Total: 100 % ✓" : `Total: ${b.wSum} % — it must make 100 % to publish`;
   $("gSteps").innerHTML = [0.01, 0.25, 0.5].map((v) => chip(Number(S.step) === v, String(v), `data-gstep="${v}"`)).join("");
@@ -454,10 +459,19 @@ function renderPreview() {
   $("gStats").innerHTML = s ? [["Mean", s.mean], ["10 or more", s.pass + " / " + s.count], ["Min", s.min], ["Max", s.max]].map(([l, v]) => `<div><span class="muted">${l}</span><strong>${v}</strong></div>`).join("") : "";
 }
 $("gPreviewStudent").onchange = renderPreview;
+// v33.4.9: share of one column inside its part: the other columns of the part share what is left, in proportion
+function setColShare(key, v) {
+  const b = GT.b, c = b.cols.find((x) => x.key === key);
+  if (!c) return;
+  if (isNaN(v) || v < 0 || v > 100) { toast("A share from 0 to 100.", "error"); renderFormula(); return; }
+  const others = b.cols.filter((x) => x.counts && x.part === c.part && x !== c), rest = others.reduce((a, x) => a + x.share, 0);
+  setS((S) => { S.col_w[c.key] = v; others.forEach((x) => { S.col_w[x.key] = rest > 0 ? (x.share * (100 - v)) / rest : (100 - v) / others.length; }); });
+}
 $("rt-formula").addEventListener("click", (e) => {
   const t = e.target.closest("button"); if (!t || !GT.raw || !GT.raw.can_grade) return;
   if (t.dataset.gmodel) setS((S) => { S.model = t.dataset.gmodel; const m = GRADE.MODELS[S.model]; if (m) { Object.assign(S.weights, m.weights); Object.assign(S.on, m.on); } });
   else if (t.dataset.gw) setS((S) => { S.weights[t.dataset.gw] = Math.max(0, Math.min(100, Number(S.weights[t.dataset.gw] || 0) + Number(t.dataset.d))); S.model = "custom"; if (t.dataset.gw !== "bonus") S.on[t.dataset.gw] = true; });
+  else if (t.dataset.gcweq) setS((S) => { GT.b.cols.filter((c) => c.part === t.dataset.gcweq).forEach((c) => { delete S.col_w[c.key]; }); });
   else if (t.dataset.gbest) setS((S) => { S.best[t.dataset.gbest] = Number(t.dataset.n); });
   else if (t.dataset.gstep) setS((S) => { S.step = Number(t.dataset.gstep); });
   else if (t.dataset.gbmode) setS((S) => { S.bonus_mode = t.dataset.gbmode; });
@@ -473,6 +487,8 @@ $("rt-formula").addEventListener("change", async (e) => {
   else if (t.id === "gStepOther") { const v = num(t.value); if (v > 0 && v <= 5) setS((S) => { S.step = v; }); else if (t.value) toast("A rounding step between 0.01 and 5.", "error"); }
   else if (t.id === "gCapOther") { const v = num(t.value); if (v >= 0 && v <= 20) setS((S) => { S.bonus_cap = v; }); else if (t.value) toast("A cap from 0 to 20.", "error"); }
   else if (t.dataset.gbon) setS((S) => { S.bonus_on[t.dataset.gbon] = t.checked; });
+  else if (t.dataset.gcw) setColShare(t.dataset.gcw, num(t.value));
+  else if (t.dataset.gfw) { const v = num(t.value); if (isNaN(v) || v < 0 || v > 100) { toast("A weight from 0 to 100.", "error"); renderFormula(); return; } setS((S) => { S.col_w[t.dataset.gfw] = v; S.model = "custom"; }); }
   else if (t.dataset.gcount || t.dataset.gpart) {
     const c = GT.b.cols[Number(t.dataset.gcount || t.dataset.gpart)];
     const counts = t.dataset.gcount ? t.checked : c.counts, part = t.dataset.gpart ? t.value : c.part;

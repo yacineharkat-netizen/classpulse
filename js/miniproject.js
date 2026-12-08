@@ -1,11 +1,11 @@
-(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.4.8"; // file version, checked by common.js
-// v33.4.7 / v33.4.8: the mini-project page of a student (phone first).
+(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.4.9"; // file version, checked by common.js
+// v33.4.7 / v33.4.9: the mini-project page of a student (phone first).
 // - his personal settings: code, threshold T, password of the « classpulse » account (hidden, Show / Copy);
 // - the dates of the phases and the subject, when the teacher gave them;
 // - the addresses he types: broker (DNS name or IP) and API URL; with the variant: the two tunnel addresses;
 // - « Run self-check »: checks 1 to 13 by the verifier (one every 10 minutes), one line per check with a short diagnosis
-//   (v33.4.8: the tunnel variant does not see the checks of a VM: TLS certificate, closed ports, HTTPS, SSH);
-// - v33.4.8: with the variant granted, a « Guide of the variant » card (text kept in the database, shown to these students only).
+//   (v33.4.9: the tunnel variant does not see the checks of a VM: TLS certificate, closed ports, HTTPS, SSH);
+// - v33.4.9: with the variant granted, a « Guide of the variant » card (text kept in the database, shown to these students only).
 // No mark is shown here.
 
 const mpParams = new URLSearchParams(location.search);
