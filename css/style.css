@@ -1,5 +1,5 @@
 /* ClassPulse - shared styles */
-:root { --cp-version: "33.4.9";
+:root { --cp-version: "33.5";
   --navy: #0B2545; --navy2: #13315C; --ice: #E8F0F7; --ice2: #C9DCEB; --ink: #1B2430; --muted: #5A6B7D;
   --orange: #E8741E; --teal: #1B7F8C; --green: #2E7D4F; --red: #B83227; --white: #FFFFFF;
 }
@@ -41,7 +41,7 @@ th { color: var(--muted); font-weight: 600; }
 .big-status { text-align: center; padding: 30px 10px; }
 .big-status .icon { font-size: 54px; }
 .big-status .title { font-size: 22px; font-weight: 700; color: var(--navy); margin: 8px 0; }
-.question-text { font-size: 19px; font-weight: 600; margin: 8px 0 14px; line-height: 1.35; }
+.question-text { font-size: 19px; font-weight: 600; margin: 8px 0 14px; line-height: 1.35; white-space: pre-line; }
 .option { display: block; width: 100%; text-align: left; background: #fff; color: var(--ink); border: 2px solid var(--ice2);
           margin: 8px 0; padding: 14px; border-radius: 12px; font-weight: 500; }
 .option:disabled { opacity: 1; color: var(--ink); }
@@ -1313,3 +1313,11 @@ body.v33s { background: #F5F8FB; }
 .mp-dots .mp-dot.sm { width: 18px; height: 18px; font-size: 10px; }
 .mp-dot.skip { background: #fff; color: #8A97A5; border: 1px dashed #B8C2CC; }
 
+
+/* v33.5: check before publishing */
+.g-checks { margin: 10px 0; }
+.g-check { border-left: 4px solid #c9ccd1; padding: 6px 10px; margin-top: 6px; font-size: 13px; line-height: 1.4; background: rgba(127, 127, 127, .07); border-radius: 0 8px 8px 0; overflow-wrap: anywhere; }
+.g-check.stop { border-left-color: #d35400; }
+.g-check details { margin-top: 4px; }
+.g-check summary { cursor: pointer; }
+.g-check button { margin-top: 6px; }

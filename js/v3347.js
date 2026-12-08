@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["v3347.js"] = "33.5"; // file version, checked by common.js
 // v33.4.7 / v33.4.9 (teacher console): the mini-project of a class (Edge & Cloud, lots 1 and 2).
 // - « Mini-project » tab of the class: create it (title, subject, end of the 3 phases); every student gets his settings
 //   (code XXXX-XXXX, threshold T, password of the « classpulse » MQTT account);
@@ -162,7 +162,8 @@ function mpRender() {
             <input type="checkbox" data-mpvar="${r.student_id}" ${r.variant ? "checked" : ""} style="width:auto"> ${r.variant ? `<span class="muted small-t">${esc(mpDay(r.variant_at))}</span>` : ""}</label></td>
           <td>${mpAddr(r)}</td>
           <td class="small-t">${r.last ? esc(mpWhen(r.last.started_at)) + `<div class="muted">${r.last.kind === "self" ? "self-check" : r.last.kind === "phase1" ? "phase 1 (you)" : r.last.kind === "phase2" ? "full check (you)" : esc(r.last.kind)} · ${r.self_runs} self</div>` : "—"}</td>
-          <td>${mpDots(r.last)}${(() => { const k = mpMark(r, r.last); return k ? `<div class="small-t muted" title="Points of the checks passed over the points that apply (provisional, checks 1-13)">${k.got} / ${k.tot} · ${k.on20} / 20</div>` : ""; })()}</td>
+          <td>${mpDots(r.last)}${(() => { const k = mpMark(r, r.last); return k ? `<div class="small-t muted" title="Points of the checks passed over the points that apply (provisional, checks 1-13)">${k.got} / ${k.tot} · ${k.on20} / 20</div>` : ""; })()}
+            ${(() => { const k = mpMark(r, r.last_full); return `<div class="small-t" title="Mark of your last full check: the one sent to the Results">${k ? `<strong>Official: ${k.on20} / 20</strong> <span class="muted">${mpWhen(r.last_full.started_at)}</span>` : `<span class="muted">no full check by you</span>`}</div>`; })()}</td>
           <td style="white-space:nowrap"><button class="btn sec sm" data-mprun="${r.student_id}" ${r.has_target ? "" : "disabled"} title="Run the full check (1-13) now, about 2 to 3 minutes">Check</button>
             <button class="btn sec sm" data-mpregen="${r.student_id}" title="New code, threshold and password">Regenerate</button></td></tr>`).join("")
           || `<tr><td colspan="9" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
@@ -199,11 +200,13 @@ function mpRender() {
 }
 
 // v33.4.9: the mini-project marks become a column of the Results (typed column), counted like a TP, a project… or as a « free » column
-// with its own % of the final mark (set on the Final mark page). The mark is the automatic mark on 20 of the last full check of each student.
+// with its own % of the final mark (set on the Final mark page).
+// v33.5: the mark is the one of the last FULL check run by the teacher (never a self-check of the student), for the whole class (never only
+// the filtered list); a mark corrected by hand in the Results is kept.
 async function mpToResults() {
-  const rows = mpRows();
-  const done = rows.filter((r) => r.last && r.last.status === "done" && r.last.kind !== "phase1");
-  if (!done.length) { toast("No full check yet: run the full check first.", "error"); return; }
+  const rows = (MP.data.students || []).slice();
+  const done = rows.filter((r) => r.last_full);
+  if (!done.length) { toast("No full check yet: run the full check first (the self-checks of the students do not count).", "error"); return; }
   const title = prompt("Name of the column in the Results:", "Mini-project");
   if (title === null || !title.trim()) return;
   const part = prompt("It counts as (tp, project, exam, quiz, td, or free = its own % of the final mark):", "tp");
@@ -211,17 +214,19 @@ async function mpToResults() {
   const comp = String(part).trim().toLowerCase();
   if (!["tp", "project", "exam", "quiz", "td", "free"].includes(comp)) { toast("Choose: tp, project, exam, quiz, td or free.", "error"); return; }
   const missing = rows.length - done.length;
-  if (missing && !confirm(`${missing} student(s) have no full check: they get 0 (absent). Continue?`)) return;
+  if (missing && !confirm(`${missing} of ${rows.length} student(s) have no full check run by you: they get 0 (absent), even if their self-check is good. Continue?`)) return;
   try {
     const g = await rpc("t_grading", { p_class: classId });
     const old = (g.items || []).find((i) => i.title === title.trim());
     const id = await rpc("t_grade_item_save", { p_class: classId, p_id: old ? old.id : null, p_title: title.trim(), p_component: comp, p_scale: 20, p_date: null });
-    const out = rows.map((r) => {
-      const run = r.last && r.last.status === "done" && r.last.kind !== "phase1" ? r.last : null, k = mpMark(r, run);
+    const AUTO = "mini-project, full check", hand = {};
+    if (old) (g.marks || []).forEach((x) => { if (x.item_id === old.id && x.reason !== AUTO) hand[x.student_id] = true; });
+    const out = rows.filter((r) => !hand[r.student_id]).map((r) => {
+      const k = mpMark(r, r.last_full);
       return k ? { student_id: r.student_id, status: "mark", mark: k.on20 } : { student_id: r.student_id, status: "abs" };
     });
-    await rpc("t_grade_marks_save", { p_item: id, p_rows: out, p_reason: "mini-project, full check" });
-    toast(`Column « ${title.trim()} » ${old ? "updated" : "created"} in the Results (${done.length} mark(s)).${comp === "free" ? " Give it its % on the Final mark page." : ""}`, "ok");
+    await rpc("t_grade_marks_save", { p_item: id, p_rows: out, p_reason: AUTO });
+    toast(`Column « ${title.trim()} » ${old ? "updated" : "created"} in the Results (${done.length} mark(s)${Object.keys(hand).length ? ", " + Object.keys(hand).length + " corrected by hand and kept" : ""}).${comp === "free" ? " Give it its % on the Final mark page." : ""}`, "ok");
   } catch (e) { toast(e.message, "error"); }
 }
 

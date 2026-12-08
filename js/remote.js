@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["remote.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["remote.js"] = "33.5"; // file version, checked by common.js
 // v33.4.7 (2): a remote quiz, answered by the student at home until the deadline (phone first).
 // - every question on one page; each answer is saved at once (a short pause groups quick taps);
 // - « Submit » hands the quiz in (one time): after that the answers can no longer change;

@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["remote_t.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["remote_t.js"] = "33.5"; // file version, checked by common.js
 // v33.4.7 (teacher console): remote quizzes. A prepared quiz answered at home, outside any session, until a deadline.
 // - « Remote quiz » tab of the class: choose a prepared quiz, the deadline, the whole class or a group; notify the phones;
 // - the list: open / closed, how many started and submitted; extend, close now, delete;

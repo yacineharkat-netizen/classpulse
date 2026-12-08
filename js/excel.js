@@ -1,5 +1,5 @@
 // ClassPulse - reading and writing Excel files (SheetJS library).
-(window.CP_FILES = window.CP_FILES || {})["excel.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["excel.js"] = "33.5"; // file version, checked by common.js
 
 // Read the first sheet of a file as an array of objects, with normalised column names.
 async function readSheet(file) {
@@ -226,43 +226,25 @@ function downloadResults(exp, extra) {   // v33: extra = more sheets [{name, row
   // Marks, one sheet per type of evaluation. Each cell is the mark on the scale of the quiz (e.g. /5);
   // the averages are computed on /20. Absent = 0; excused = EXC (ignored); not in the group of the quiz = empty (ignored).
   const finished = exp.quizzes.filter((q) => q.status === "finished" && q.graded !== false && q.kind !== "survey");
+  const built = GRADE.build({ data: exp }), builtRow = {}; built.rows.forEach((r) => { builtRow[r.st.id] = r; });
   const markSheet = (kind, dropLowest) => {
     const list = finished.filter((q) => (q.kind || "quiz") === kind);
-    const groups = [], groupOf = {};          // the same test run once per sub-group = one column
-    list.forEach((q) => {
-      const ses = sessionOf[q.session_id] || {};
-      const key = ses.unit ? ses.unit + "|" + q.title : "id|" + q.id;
-      if (!groupOf[key]) {
-        groupOf[key] = { label: (ses.unit ? `${ses.unit} ${q.title}` : `${q.date}${q.time ? " " + q.time : ""} ${q.title}`) + ` (/${Number(q.total_points || 20)})`, quizzes: [] };
-        groups.push(groupOf[key]);
-      }
-      groupOf[key].quizzes.push(q);
-    });
+    // v33.5: the same columns, the same run and the same « absent » as the page Marks (grading.js)
+    const inKind = new Set(list.map((q) => q.id));
+    const groups = built.cols.map((c, n) => ({ c, n })).filter(({ c }) => c.type === "quiz" && inKind.has(c.quizzes[0].id))
+      .map(({ c, n }) => ({ n, label: `${c.title} (/${c.scale})`, scale: c.scale }));
     const head = ["Matricule", "Last name", "First name", ...groups.map((g) => g.label)];
     if (dropLowest) head.push(`Average /20 (without the ${dropLowest} lowest)`);
     head.push("Average /20 (all)");
     const rows = [head];
     exp.students.forEach((st) => {
       const on20 = [];
-      const cells = groups.map((g) => {
-        const corrected = g.quizzes.find((q) => overrideOf[q.id + "|" + st.id] !== undefined);
-        if (corrected) {
-          const scale = Number(corrected.total_points || 20), mark = overrideOf[corrected.id + "|" + st.id];
-          on20.push((mark / scale) * 20);
-          return mark;
-        }
-        const done = g.quizzes.find((q) => pts[q.id + "|" + st.id] !== undefined);
-        if (done) {
-          const key = done.id + "|" + st.id, scale = Number(done.total_points || 20);
-          const max = maxOf[key] || Number(done.max_points) || 1;
-          const mark = Math.max(0, (pts[key] / max) * scale - (penaltyOf[key] || 0));   // v25: penalty of a board correction
-          on20.push((mark / scale) * 20);
-          return Math.round(mark * 100) / 100;
-        }
-        const own = g.quizzes.filter((q) => inGroup(sessionOf[q.session_id] || {}, st));
-        if (!own.length) return "";                                             // this test was not for his group
-        if (own.some((q) => att[q.session_id + "|" + st.id] === "excused")) return "EXC";
-        on20.push(0); return 0;
+      const row = builtRow[st.id], cells = groups.map((g) => {
+        const k = row.cells[g.n];
+        if (k.st === "exc") return "EXC";
+        if (k.st === "none") return "";                                         // this test was not for him
+        on20.push((k.v / g.scale) * 20);
+        return Math.round(k.v * 100) / 100;
       });
       const sorted = on20.slice().sort((x, y) => x - y);
       const kept = sorted.slice(Math.min(dropLowest, Math.max(0, sorted.length - 1)));

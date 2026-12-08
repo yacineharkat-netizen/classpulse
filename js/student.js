@@ -1,5 +1,5 @@
 // ClassPulse - student page.
-(window.CP_FILES = window.CP_FILES || {})["student.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["student.js"] = "33.5"; // file version, checked by common.js
 // Flow: session code -> (first time: registration) -> check-in with the rotating QR code
 //       -> whatever the teacher pushes: waiting screen, link, quiz.
 
@@ -553,6 +553,34 @@ function withUnit(expected, unit) {
   if (!unit) return expected;
   return expected.includes(" (±") ? expected.replace(" (±", " " + unit + " (±") : expected + " " + unit;
 }
+// v33.4.9b (rewritten in v33.5): in a quiz with a station number, a numeric question shows only the data of the station of the student.
+// Question texts may hold one line per station (« ▸ V3 : … ») or blocks shared by two stations (« Variantes 3 et 6 : … »).
+// Station not found in the question: the full text. Reading comfort only: the server still sends the whole text.
+function stationText(text, board) {
+  const n = Number(board), lines = String(text == null ? "" : text).split("\n");
+  if (!board || !n) return text;
+  const intro = (l) => /^\s*Vos données dépendent de votre numéro de variante/i.test(l);
+  const one = /^\s*▸\s*V\s*(\d+)\s*:\s*(.*)$/, block = /^\s*Variantes?\s+(\d+(?:\s*(?:,|et|and)\s*\d+)*)\s*:\s*(.*)$/i;
+  if (lines.some((l) => one.test(l))) {
+    if (!lines.some((l) => { const m = l.match(one); return m && Number(m[1]) === n; })) return text;
+    return lines.filter((l) => !intro(l)).map((l) => { const m = l.match(one); return !m ? l : Number(m[1]) === n ? `▸ Your data (station ${n}) : ${m[2]}` : null; }).filter((l) => l !== null).join("\n");
+  }
+  const has = (m) => m[1].split(/[^0-9]+/).map(Number).includes(n);
+  if (!lines.some((l) => { const m = l.match(block); return m && has(m); })) return text;
+  const out = []; let mode = "text";   // text | keep | skip (inside a block of several lines)
+  lines.forEach((l, i) => {
+    const m = l.match(block);
+    if (m) {
+      const mine = has(m);
+      if (mine) out.push(`▸ Your data (station ${n}) : ${m[2]}`.trimEnd());
+      mode = m[2].trim() ? "text" : mine ? "keep" : "skip";
+      return;
+    }
+    if (i === lines.length - 1 || !l.trim()) mode = "text";   // the last line is the question; an empty line ends a block
+    if (mode !== "skip" && l.trim() && !intro(l)) out.push(l);
+  });
+  return out.join("\n");
+}
 function renderQuiz(live, who) {
   const q = state.quiz;
   const head = `<div class="row" style="justify-content:space-between"><strong>${esc(q.title)}</strong>` +
@@ -566,7 +594,7 @@ function renderQuiz(live, who) {
     let html = who + head + bigStatus("🏁", q.kind === "survey" ? "Survey finished" : "Quiz finished", markText) + sharedLinksHtml();
     if (q.review) {
       html += `<div class="protected">` + q.review.map((r, i) => `<div class="card"><div class="muted">Question ${i + 1} · ${r.score == null ? "no answer" : Number(r.score) + " / " + Number(r.points)}</div>
-        <div class="question-text">${esc(r.question)}</div>` + (r.qtype === "number"
+        <div class="question-text">${esc(q.ask_variant && r.qtype === "number" ? stationText(r.question, q.variant_used != null ? q.variant_used : q.variant) : r.question)}</div>` + (r.qtype === "number"
           ? `<div class="option ${Number(r.score) > 0 ? "correct" : "wrong"}">Your answer: <strong>${r.my_number == null ? "-" : Number(r.my_number)} ${esc(r.unit || "")}</strong></div>
              <div class="muted">Accepted: ${esc(withUnit(r.expected || "", r.unit || ""))}</div>`
           : "") + (r.options || []).map((o, pos) => {
@@ -795,7 +823,7 @@ function renderSelfPaced(live, who, head, q) {
   items.forEach((it) => {
     const k = key(it.index);
     html += `<div class="card" id="item${it.index}"><div class="muted">Question ${it.index + 1}${it.answered ? " · <span style='color:#2E7D4F;font-weight:700'>✔ saved</span>" : ""}${it.qtype === "number" && q.ask_variant ? ` · <span class="board-tag">board ${board}</span>` : ""}</div>
-      <div class="question-text">${esc(it.text)}</div>`;
+      <div class="question-text">${esc(q.ask_variant && it.qtype === "number" ? stationText(it.text, board) : it.text)}</div>`;
     if (it.qtype === "number") {
       const val = drafts[k] !== undefined ? drafts[k] : (it.my_number == null ? "" : String(Number(it.my_number)));
       html += `<div class="row" style="gap:8px;align-items:center"><input class="numAnswer" data-index="${it.index}" inputmode="decimal" value="${esc(val)}" style="font-size:20px;max-width:180px" ${handed ? "disabled" : ""}>

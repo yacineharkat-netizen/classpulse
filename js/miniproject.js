@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["miniproject.js"] = "33.5"; // file version, checked by common.js
 // v33.4.7 / v33.4.9: the mini-project page of a student (phone first).
 // - his personal settings: code, threshold T, password of the « classpulse » account (hidden, Show / Copy);
 // - the dates of the phases and the subject, when the teacher gave them;

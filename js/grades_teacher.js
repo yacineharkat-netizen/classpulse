@@ -1,4 +1,4 @@
-(window.CP_FILES = window.CP_FILES || {})["grades_teacher.js"] = "33.4.9"; // file version, checked by common.js
+(window.CP_FILES = window.CP_FILES || {})["grades_teacher.js"] = "33.5"; // file version, checked by common.js
 // v33: Results space of the teacher: « Each quiz » (as before), « Marks » (every column, typed in the app or imported),
 // « Final mark » (the formula of the class) and « What students see » (opened and closed at any time, for a time).
 const GT = { raw: null, b: null, cid: null, entry: null, edit: null, saveTimer: null, busy: false };
@@ -71,6 +71,8 @@ function durLabel() { const m = durMinutes(); if (!m) return "until I hide it"; 
 async function publishFinals(show) {
   if (!GT.b) return;
   if (GT.b.wSum !== 100) { toast(`The weights make ${GT.b.wSum} %: they must make 100 % (Final mark page).`, "error"); showRt("formula"); return; }
+  const stops = GT.b.checks.filter((c) => c.level === "stop");   // v33.5: never publish a wrong mark without knowing it
+  if (stops.length && !confirm(`Check before publishing:\n\n${stops.map((c) => "• " + c.text).join("\n")}\n\nPublish anyway?`)) { showRt("formula"); $("gChecks").scrollIntoView({ block: "center" }); return; }
   const rows = GT.b.rows.map((r) => ({ student_id: r.st.id, final: r.final, detail: r.detail }));
   try {
     await rpc("t_grade_publish", { p_class: classId, p_rows: rows, p_show: show, p_minutes: durMinutes() });
@@ -154,7 +156,7 @@ function renderEntryBar() {
     <button class="small green" id="gEntrySave">Save the column</button><button class="small secondary" id="gEntryCancel">Cancel</button>`;
   $("gEntryCancel").onclick = () => { GT.entry = null; renderMarks(); };
   if ($("gCat")) $("gCat").onchange = async () => {   // the type is corrected on the quizzes and their prepared quiz: Results, Marks and the final mark follow
-    try { await rpc("t_set_quiz_category", { p_class: classId, p_key: c.key, p_category: $("gCat").value }); toast("Type changed for « " + c.title + " ».", "ok"); await loadGrades(); }
+    try { await rpc("t_set_quiz_category", { p_class: classId, p_key: c.key, p_category: $("gCat").value }); const first = c.quizzes[0].id; toast("Type changed for « " + c.title + " ».", "ok"); GT.entry = null; await loadGrades(); const j = GT.b ? GT.b.cols.findIndex((x) => x.type === "quiz" && x.quizzes.some((q) => q.id === first)) : -1; if (j >= 0) { GT.entry = j; renderMarks(); } }   // v33.5: the column may have moved
     catch (e) { toast(String(e.message || e), "err"); } };
   $("gEntrySave").onclick = () => saveEntry(c);
   if (c.type === "item") {
@@ -422,6 +424,7 @@ function renderFormula() {
   $("gSteps").innerHTML = [0.01, 0.25, 0.5].map((v) => chip(Number(S.step) === v, String(v), `data-gstep="${v}"`)).join("");
   $("gStepOther").value = [0.01, 0.25, 0.5].includes(Number(S.step)) ? "" : S.step;
   $("gStepOther").disabled = ro;
+  renderChecks();
   // what counts
   $("gEvals").innerHTML = b.cols.length ? `<table class="g-evals"><tr><th>Counts</th><th>Evaluation</th><th>Goes into</th><th>Mean /20</th></tr>` + b.cols.map((c, j) => {
     const v = b.rows.map((r) => r.cells[j]).filter((x) => x.st === "mark" || x.st === "abs").map((x) => (x.v / c.scale) * 20);
@@ -450,6 +453,22 @@ function renderFormula() {
   renderPreview();
   $("rt-formula").querySelectorAll("button.g-chip").forEach((x) => { x.disabled = ro; });
 }
+// v33.5: what to look at before publishing (computed by grading.js)
+function renderChecks() {
+  const list = GT.b.checks, stops = list.filter((c) => c.level === "stop").length;
+  $("gChecks").innerHTML = `<details class="g-checkbox" ${stops ? "open" : ""}><summary><strong>Check before publishing</strong>
+      <span class="pub-badge ${stops ? "orange" : "ok"}">${stops ? stops + " to solve" : list.length ? "nothing blocking" : "all clear ✓"}</span></summary>` +
+    list.map((c) => `<div class="g-check ${c.level}"><div>${c.level === "stop" ? "●" : "○"} ${esc(c.text)}</div>
+      ${c.who && c.who.length ? `<details><summary>${c.who.length} in the list</summary><div class="muted">${c.who.map(esc).join("<br>")}</div></details>` : ""}
+      ${c.id === "empty" && GT.raw.can_edit ? `<button class="small secondary" data-gabs="${esc(c.col)}">Set the ${c.students.length} empty mark(s) to absent (0)</button>` : ""}</div>`).join("") + `</details>`;
+}
+$("gChecks").addEventListener("click", async (e) => {
+  const k = e.target.closest("[data-gabs]"); if (!k) return;
+  const c = GT.b.checks.find((x) => x.id === "empty" && x.col === k.dataset.gabs); if (!c) return;
+  if (!confirm(`Absent (0) for ${c.students.length} student(s)?\n\n${c.who.slice(0, 15).join("\n")}${c.who.length > 15 ? "\n…" : ""}`)) return;
+  try { await rpc("t_grade_marks_save", { p_item: c.col.slice(2), p_rows: c.students.map((id) => ({ student_id: id, status: "abs" })), p_reason: "no mark typed" }); toast("Saved.", "ok"); } catch (err) { toast(err.message, "error"); }
+  loadGrades();
+});
 function renderPreview() {
   const b = GT.b, r = b.rows.find((x) => x.st.id === $("gPreviewStudent").value) || b.rows[0];
   $("gPreview").innerHTML = r ? `<div class="g-prev">${r.detail.map((d) => `<div class="g-pl"><span><strong>${esc(d.label)}</strong> <span class="muted">${d.weight} %</span>
