@@ -6,7 +6,7 @@
 <title>ClassPulse - teacher</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0B2545">
-<link rel="stylesheet" href="css/style.css?v=33.5">
+<link rel="stylesheet" href="css/style.css?v=33.5.2">
 </head>
 <body class="v33b">
 
@@ -650,7 +650,7 @@
       <div class="card hidden" id="tplEditorCard">
         <div class="row" style="justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <h2 style="margin:0" id="tplEditorTitle">New quiz</h2>
-          <div><button id="tplSaveBtn" class="green">💾 Save the quiz</button> <button id="tplCancelBtn" class="secondary">Cancel</button></div>
+          <div><button id="tplSaveBtn" class="green">💾 Save the quiz</button> <button id="tplPreviewBtn" class="secondary">👁 Student preview</button> <button id="tplCancelBtn" class="secondary">Cancel</button></div>
         </div>
         <p class="muted hidden" id="tplRunsNote"></p>
             <div class="qopts">
@@ -682,6 +682,9 @@
                   <option value="self">Self-paced: all questions at once, no timer</option>
                 </select>
                 <label class="tick hidden" id="quizKeepOpenRow"><input type="checkbox" id="quizKeepOpen"> Keep open after the session (the students can finish it later; « End the session » does not close it)</label>
+                <div class="hidden" id="quizSelfMinRow"><label for="quizSelfMin">Time limit for the whole test (minutes)</label>
+                  <input id="quizSelfMin" type="number" min="1" max="300" step="1" placeholder="none" style="max-width:120px">
+                  <span class="muted">Empty = no limit. The clock starts when you open the test; the students see the time left. Answers typed before the end still arrive up to 2 min later (slow network).</span></div>
                 <label class="tick"><input type="checkbox" id="quizLock" checked> 🔒 Lock the phone on the quiz: a student who leaves the screen is locked until I unlock him</label>
                 <label class="tick"><input type="checkbox" id="quizVariant"> Students type their station number (lab parameters)</label>
               </fieldset>
@@ -1323,7 +1326,7 @@
 <script src="config.js"></script>
 <script src="js/common.js?v=33.5"></script>
 <script src="js/excel.js?v=33.5"></script>
-<script src="js/teacher.js?v=33.5"></script>
+<script src="js/teacher.js?v=33.5.2"></script>
 <script src="js/grading.js?v=33.5"></script>
 <script src="js/grades_teacher.js?v=33.5"></script>
 <script src="js/shell.js?v=33.5"></script>
@@ -1339,6 +1342,8 @@
 <script src="js/v3342.js?v=33.5"></script>
 <script src="js/v3347.js?v=33.5"></script>
 <script src="js/remote_t.js?v=33.5"></script>
+<script src="js/v3351.js?v=33.5.2"></script>
+<script src="js/v3352.js?v=33.5.2"></script>
 <script>
 // Version check (kept inside the page on purpose: it must work even if a .js file is old).
 (function () {

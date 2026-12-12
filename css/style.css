@@ -1321,3 +1321,12 @@ body.v33s { background: #F5F8FB; }
 .g-check details { margin-top: 4px; }
 .g-check summary { cursor: pointer; }
 .g-check button { margin-top: 6px; }
+/* v33.5.2: time limit of a self-paced test */
+.self-sticky { position: sticky; top: 0; z-index: 6; }
+.self-sticky .board-banner { position: static; }
+.self-timer { background: #12355B; color: #fff; border-radius: 10px; padding: 10px 14px; margin: 8px 0 6px; font-size: 17px; }
+.self-timer strong { font-size: 24px; color: #FFD27A; font-variant-numeric: tabular-nums; }
+.self-timer span { display: block; font-size: 13px; color: #C9DCEB; margin-top: 2px; }
+.self-timer.ending { background: #8A4B00; }
+.self-timer.over { background: #7A1F1F; }
+.self-timer.over strong { font-size: 19px; }

@@ -335,6 +335,7 @@ async function fetchState(fromPoll) {
   try {
     state = await rpc("s_state", { p_device: deviceToken, p_code: sessionCode });
     pollFails = 0; stateFullAt = Date.now();
+    selfTimerSync();   // v33.5.2
   } catch (e) {
     if (e.code === "UNKNOWN_DEVICE") { forgetDevice(); return; }
     pollFails++;
@@ -753,6 +754,81 @@ async function sendNumber(quiet) {
 // By default no full screen and no lock (during a lab, students go back and forth between the phone and their tools);
 // the teacher can turn the lock on for a test (v23).
 const drafts = {};            // quiz id + index -> unsaved value typed or ticked by the student
+// v33.5.2: every answer stays on this phone (localStorage) until the server has it. Page reloaded, phone switched off,
+// network cut: the answers not yet received are shown again and sent again. Removed only when the server says yes.
+const PEND = "cp_pending";
+function pendAll() { try { return JSON.parse(localStorage.getItem(PEND) || "{}"); } catch (e) { return {}; } }
+function pendWrite(all) { try { localStorage.setItem(PEND, JSON.stringify(all)); } catch (e) { /* private window: kept in memory only */ } }
+function pendId(quiz) { return quiz + "|" + deviceToken; }
+function pendGet(quiz) { return pendAll()[pendId(quiz)] || {}; }
+function pendPut(quiz, index, raw) {
+  const all = pendAll(), k = pendId(quiz);
+  (all[k] = all[k] || {})[index] = { raw, at: Date.now() };
+  pendWrite(all);
+}
+function pendDrop(quiz, index, sentRaw) {   // index null: the whole test; sentRaw given: only if the value did not change since
+  const all = pendAll(), k = pendId(quiz);
+  if (!all[k]) return;
+  if (index == null) delete all[k];
+  else {
+    const e = all[k][index];
+    if (e && (sentRaw === undefined || JSON.stringify(e.raw) === sentRaw)) delete all[k][index];
+    if (!Object.keys(all[k]).length) delete all[k];
+  }
+  pendWrite(all);
+}
+(function pendCleanOld() {   // entries older than 3 days are of no use any more
+  const all = pendAll(), limit = Date.now() - 3 * 86400000;
+  Object.keys(all).forEach((k) => { if (!Object.values(all[k]).some((e) => e.at > limit)) delete all[k]; });
+  pendWrite(all);
+})();
+// v33.5.2: time limit of a self-paced test. The end is computed from the time left sent by the server
+// (never from the clock of the phone, which may be wrong).
+const selfEnd = {};           // quiz id -> performance.now() value at which the test ends
+const selfInflight = {};      // quiz id + index -> true while an answer is on its way ("again": send again after)
+let selfFlush = null;         // sends at once every answer not yet received (set by the last drawing of the test)
+function selfTimerSync() {
+  const q = state && state.quiz;
+  if (!q || q.pace !== "self" || !q.quiz_id) return;
+  if (q.remaining_ms == null) { delete selfEnd[q.quiz_id]; return; }
+  selfEnd[q.quiz_id] = performance.now() - (Date.now() - stateFullAt) + Number(q.remaining_ms);
+}
+function selfLeft(quiz) { return selfEnd[quiz] == null ? null : selfEnd[quiz] - performance.now(); }
+function selfTimeUp(quiz) { const l = selfLeft(quiz); return l != null && l <= 0; }
+function mmss(ms) { const t = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0"); }
+function selfBannerHtml(quiz) {
+  const left = selfLeft(quiz), waiting = Object.keys(pendGet(quiz)).length;
+  if (left == null) return "";
+  if (left > 0) return `⏱ Time left: <strong>${mmss(left)}</strong>` +
+    (waiting ? `<span>⏳ ${waiting} answer(s) kept on this phone, waiting for the network…</span>` : `<span>Every answer is saved by itself.</span>`);
+  if (!waiting) return `⏱ <strong>Time is over.</strong><span>✔ All your answers reached the server. You may leave this page.</span>`;
+  const late = -left > ((state && state.quiz && state.quiz.self_grace_s) || 120) * 1000;
+  const list = Object.entries(pendGet(quiz)).map(([i, e]) => `Q${Number(i) + 1}: ${esc(Array.isArray(e.raw) ? e.raw.map((x) => LETTERS[x]).join(",") : e.raw)}`).join(" · ");
+  return late ? `⏱ <strong>Time is over.</strong><span>⚠ ${waiting} answer(s) could not reach the server (network). Show this screen to the teacher: ${list}</span>`
+    : `⏱ <strong>Time is over.</strong><span>⏳ Sending your last ${waiting} answer(s)… keep this page open.</span>`;
+}
+const selfLockedDone = {};
+setInterval(() => {
+  const el = document.getElementById("selfTimer");
+  if (!el) return;
+  const quiz = el.dataset.quiz;
+  el.innerHTML = selfBannerHtml(quiz);
+  const left = selfLeft(quiz);
+  el.classList.toggle("ending", left != null && left > 0 && left < 5 * 60000);
+  el.classList.toggle("over", left != null && left <= 0);
+  if (left != null && left > 0) selfLockedDone[quiz] = false;   // time added by the teacher: the end can come again
+  if (left != null && left <= 0 && !selfLockedDone[quiz]) {
+    selfLockedDone[quiz] = true;
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();   // a number being typed leaves now
+    document.querySelectorAll(".numAnswer").forEach((i) => { i.disabled = true; });
+    document.querySelectorAll(".sign-btn, #stationChangeBtn").forEach((b) => b.remove());
+    document.querySelectorAll(".option[data-pos]").forEach((b) => b.classList.add("disabled"));
+    const sb = document.getElementById("submitCard"); if (sb) sb.remove();
+    if (selfFlush) selfFlush();
+    toast("Time is over: your answers are sent.", "ok");
+  }
+}, 500);
+window.addEventListener("online", () => { if (selfFlush) selfFlush(); });
 // v32.2: station change asked by the student (quiz id -> { to, status })
 const stationPending = {}, stationAsked = {};
 async function refreshStationPending(q) {
@@ -806,6 +882,11 @@ function renderSelfPaced(live, who, head, q) {
     return;
   }
   const items = q.items || [];
+  // v33.5.2: answers typed on this phone and not yet received by the server come back on the screen (page reloaded…)
+  if (q.submitted_at) pendDrop(q.quiz_id, null);
+  const pend = pendGet(q.quiz_id);
+  Object.keys(pend).forEach((i) => { if (drafts[key(i)] === undefined) drafts[key(i)] = pend[i].raw; });
+  const timeUp = selfTimeUp(q.quiz_id);
   const done = items.filter((it) => it.answered).length;
   // v25: the board number stays on the screen, above every numeric question: the values to use are those of THIS board
   const board = q.variant_used != null ? q.variant_used : q.variant;
@@ -814,11 +895,13 @@ function renderSelfPaced(live, who, head, q) {
   const boardBanner = q.ask_variant ? `<div class="board-banner">🔢 Your station: <strong>${board}</strong> — use the values of station ${board} only.
       ${stReq && stReq.status === "pending" ? `<span>Change to station ${stReq.to} asked: waiting for the teacher.</span>`
         : stReq && stReq.status === "refused" && stReq.to !== board ? `<span>Your request (station ${stReq.to}) was refused.</span>` : ""}
-      ${q.submitted_at ? "" : `<button id="stationChangeBtn" class="small secondary" style="margin-top:6px">Change my station</button>`}</div>` : "";
+      ${q.submitted_at || timeUp ? "" : `<button id="stationChangeBtn" class="small secondary" style="margin-top:6px">Change my station</button>`}</div>` : "";
   const handed = !!q.submitted_at;
+  const closed = handed || timeUp;
+  const timerHtml = !handed && selfEnd[q.quiz_id] != null ? `<div class="self-timer" id="selfTimer" data-quiz="${q.quiz_id}">${selfBannerHtml(q.quiz_id)}</div>` : "";
   const handedBanner = handed ? `<div class="card submitted-banner">✔ Answers handed in at ${new Date(q.submitted_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.
       They can no longer change. You may leave this page.</div>` : "";
-  let html = who + head + boardBanner + (!q.lock_screen ? sharedLinksHtml("Documents given by the teacher") : "") + intro + handedBanner +
+  let html = who + head + (timerHtml || boardBanner ? `<div class="self-sticky">${timerHtml}${boardBanner}</div>` : "") + (!q.lock_screen ? sharedLinksHtml("Documents given by the teacher") : "") + intro + handedBanner +
     `<p><strong>${done} / ${items.length}</strong> answers saved</p><div class="protected">`;
   items.forEach((it) => {
     const k = key(it.index);
@@ -826,53 +909,66 @@ function renderSelfPaced(live, who, head, q) {
       <div class="question-text">${esc(q.ask_variant && it.qtype === "number" ? stationText(it.text, board) : it.text)}</div>`;
     if (it.qtype === "number") {
       const val = drafts[k] !== undefined ? drafts[k] : (it.my_number == null ? "" : String(Number(it.my_number)));
-      html += `<div class="row" style="gap:8px;align-items:center"><input class="numAnswer" data-index="${it.index}" inputmode="decimal" value="${esc(val)}" style="font-size:20px;max-width:180px" ${handed ? "disabled" : ""}>
-        ${handed ? "" : `<button type="button" class="sign-btn small secondary" title="Change the sign">±</button>`}
+      html += `<div class="row" style="gap:8px;align-items:center"><input class="numAnswer" data-index="${it.index}" inputmode="decimal" value="${esc(val)}" style="font-size:20px;max-width:180px" ${closed ? "disabled" : ""}>
+        ${closed ? "" : `<button type="button" class="sign-btn small secondary" title="Change the sign">±</button>`}
         <span style="font-size:18px">${esc(it.unit || "")}</span></div>`;
     } else {
       const sel = drafts[k] !== undefined ? drafts[k] : (it.my_answer || []);
       if (!it.survey) html += `<div class="answer-kind ${it.multiple === false ? "single" : "multi"}" style="display:inline-block;margin-bottom:6px">${it.multiple === false ? "Only one correct answer" : "One or more answers may be correct"}</div>`;
       html += (it.options || []).map((o, pos) => `<div class="option ${sel.includes(pos) ? "selected" : ""}" data-index="${it.index}" data-pos="${pos}"><strong>${LETTERS[pos]}.</strong> ${esc(o)}</div>`).join("");
     }
-    html += `<div class="item-state" id="itemState${it.index}">${handed ? "" : it.answered ? "✔ saved" : "not answered yet"}</div></div>`;
+    html += `<div class="item-state" id="itemState${it.index}">${handed ? "" : pend[it.index] ? "⏳ kept on this phone, sending…" : it.answered ? "✔ saved" : "not answered yet"}</div></div>`;
   });
   html += watermark() + `</div>`;
   const waiting = !handed && outboxRead().some((x) => x.quiz === q.quiz_id);   // v33.2: handed in on this phone, still on its way
-  if (!handed) html += `<div class="card"><button id="submitQuizBtn" class="${waiting ? "sending" : "green"}" style="width:100%;font-size:19px" ${waiting ? "disabled" : ""}>${waiting ? "Saved on this phone ✓, sending…" : "Submit my answers"}</button>
+  if (!closed) html += `<div class="card" id="submitCard"><button id="submitQuizBtn" class="${waiting ? "sending" : "green"}" style="width:100%;font-size:19px" ${waiting ? "disabled" : ""}>${waiting ? "Saved on this phone ✓, sending…" : "Submit my answers"}</button>
       <p id="submitState" class="submit-state" role="status" aria-live="polite"></p>
       <p class="muted" style="margin:6px 0 0">When you submit, your answers are final. Until then they are saved anyway and the teacher receives them when he closes the test.</p></div>`;
   live.innerHTML = html;
   if ($("stationChangeBtn")) $("stationChangeBtn").onclick = () => askStation(q, board);
   if (q.ask_variant && !stationAsked[q.quiz_id]) { stationAsked[q.quiz_id] = true; refreshStationPending(q); }
-  if (handed) { live.querySelectorAll(".option[data-pos]").forEach((b) => b.classList.add("disabled")); return; }
+  if (closed) live.querySelectorAll(".option[data-pos]").forEach((b) => b.classList.add("disabled"));
+  if (handed) { selfFlush = null; return; }
   // v26: every change is saved at once (numbers: after a short pause, or when the field is left)
   const saveItem = async (it) => {
     const k = key(it.index), st = $("itemState" + it.index);
+    if (selfInflight[k]) { selfInflight[k] = "again"; return; }   // v33.5.2: one sending at a time per question, the last value wins
     const args = { p_device: deviceToken, p_code: sessionCode, p_quiz: q.quiz_id, p_index: it.index, p_positions: null, p_number: null };
     if (it.qtype === "number") {
       const raw = drafts[k] !== undefined ? drafts[k] : (it.my_number == null ? "" : String(it.my_number));
       const v = parseFloat(String(raw).trim().replace(",", "."));
-      if (String(raw).trim() === "" || isNaN(v)) { if (st) st.textContent = "type a number (for example 2.5)"; return; }
+      if (String(raw).trim() === "" || isNaN(v)) { pendDrop(q.quiz_id, it.index); if (st) st.textContent = "type a number (for example 2.5)"; return; }
       args.p_number = v;
     } else {
       args.p_positions = drafts[k] !== undefined ? drafts[k] : (it.my_answer || []);
-      if (!args.p_positions.length) { if (st) st.textContent = "nothing ticked: your last saved answer is kept"; return; }
+      if (!args.p_positions.length) { pendDrop(q.quiz_id, it.index); if (st) st.textContent = "nothing ticked: your last saved answer is kept"; return; }
     }
+    const sentRaw = JSON.stringify(drafts[k] !== undefined ? drafts[k] : null);
     if (st) st.textContent = "saving…";
+    selfInflight[k] = true;
     try {
       await rpc("s_answer_self", args);
+      pendDrop(q.quiz_id, it.index, sentRaw);   // v33.5.2: received by the server
+      const again = selfInflight[k] === "again"; delete selfInflight[k];
+      if (again && JSON.stringify(drafts[k] !== undefined ? drafts[k] : null) !== sentRaw) { saveItem(it); return; }
       if (it.qtype !== "number") delete drafts[k];      // a number stays as the student typed it (2,5 not 2.5)
       if (st) st.textContent = "✔ saved";
       lastRendered = "";
       await fetchState();
     } catch (e) {
+      delete selfInflight[k];
       if (e.network) {   // v33.4.1: tried again later and later (2, 4, 8 … 30 s), the answer stays ticked on the phone
         it.retries = (it.retries || 0) + 1;
         if (st) st.textContent = "⏳ not sent yet (network) — trying again…";
-        setTimeout(() => saveItem(it), Math.min(30000, 2000 * 2 ** (it.retries - 1)) * (0.75 + Math.random() / 2)); return;
+        setTimeout(() => { if (pendGet(q.quiz_id)[it.index]) saveItem(it); }, Math.min(30000, 2000 * 2 ** (it.retries - 1)) * (0.75 + Math.random() / 2)); return;
       }
       it.retries = 0;
       if (e.code === "LOCKED") { if (st) st.textContent = "🔒 not saved: you are locked — ask the teacher to unlock you"; toast("Locked: ask the teacher to unlock you. Your answers stay on this phone.", "error"); return; }
+      if (["TIME_OVER", "QUIZ_CLOSED", "ALREADY_SUBMITTED", "QUIZ_NOT_FOUND"].includes(e.code)) {   // refused for good: no use keeping it
+        pendDrop(q.quiz_id, it.index);
+        if (st) st.textContent = e.code === "TIME_OVER" ? "not saved: it arrived after the end of the test" : "not saved: the test is closed";
+        return;
+      }
       if (st) st.textContent = "not saved: " + e.message; toast(e.message, "error");
     }
   };
@@ -880,19 +976,30 @@ function renderSelfPaced(live, who, head, q) {
   live.querySelectorAll(".numAnswer").forEach((inp) => {
     const it = items[Number(inp.dataset.index)];
     inp.oninput = () => {
+      if (selfTimeUp(q.quiz_id)) return;
       drafts[key(inp.dataset.index)] = inp.value;
+      if (inp.value.trim()) pendPut(q.quiz_id, it.index, inp.value); else pendDrop(q.quiz_id, it.index);   // v33.5.2
       const st = $("itemState" + it.index); if (st) st.textContent = "…";
       clearTimeout(numTimers[it.index]); numTimers[it.index] = setTimeout(() => saveItem(it), 900);
     };
-    inp.onchange = () => { clearTimeout(numTimers[it.index]); saveItem(it); };
+    inp.onchange = () => { clearTimeout(numTimers[it.index]); if (pendGet(q.quiz_id)[it.index]) saveItem(it); };   // v33.5.2: only if not yet received
   });
   live.querySelectorAll(".option[data-pos]").forEach((b) => b.onclick = () => {
+    if (closed || selfTimeUp(q.quiz_id)) return;
     const it = items[Number(b.dataset.index)], k = key(it.index), pos = Number(b.dataset.pos);
     const cur = drafts[k] !== undefined ? drafts[k] : (it.my_answer || []).slice();
     drafts[k] = it.multiple === false ? [pos] : (cur.includes(pos) ? cur.filter((p) => p !== pos) : cur.concat(pos));
     b.parentElement.querySelectorAll(".option").forEach((o) => o.classList.toggle("selected", drafts[k].includes(Number(o.dataset.pos))));
+    if (drafts[k].length) pendPut(q.quiz_id, it.index, drafts[k]); else pendDrop(q.quiz_id, it.index);   // v33.5.2
     clearTimeout(numTimers["c" + it.index]); numTimers["c" + it.index] = setTimeout(() => saveItem(it), 250);
   });
+  // v33.5.2: send at once everything not yet received (end of the time, network back, page reloaded)
+  selfFlush = () => {
+    Object.keys(numTimers).forEach((i) => clearTimeout(numTimers[i]));
+    Object.keys(pendGet(q.quiz_id)).forEach((i) => { const it = items[Number(i)]; if (it) saveItem(it); });
+  };
+  if (Object.keys(pend).length && !selfLockedDone["resumed:" + q.quiz_id]) { selfLockedDone["resumed:" + q.quiz_id] = true; selfFlush(); }   // once per page load
+  if (!$("submitQuizBtn")) return;
   $("submitQuizBtn").onclick = async () => {
     // v33.2: no waiting before the answer of the button: the count of the missing answers is read from the screen
     const missing = items.filter((it) => !it.answered && drafts[key(it.index)] === undefined).length;

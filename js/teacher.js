@@ -981,6 +981,7 @@ function renderQuizLive() {
     box.innerHTML = `<div><p><strong>${esc(q.title)}</strong> · self-paced${q.ask_variant ? " · station number asked" : ""}${q.lock_screen ? " · 🔒 screen locked" : ""}</p>
       <p>${q.phase === "self" ? "OPEN: students answer at their own pace, and can change an answer until you click <strong>Finish quiz</strong>."
         : q.phase === "finished" ? "Finished." : "Not open yet: click <strong>1. Open</strong>."}</p>
+      ${q.phase !== "finished" && window.cpSelfTimeHtml ? window.cpSelfTimeHtml(q) : ""}
       <table>${perQ.map((n, i) => `<tr><td>Q${i + 1}</td><td><div class="b" style="display:inline-block;height:10px;background:#1B7F8C;border-radius:4px;width:${Math.max(3, (160 * n) / Math.max(1, live.present))}px"></div></td><td>${n}</td></tr>`).join("")}</table></div>
       <div><div class="stat">${q.started == null ? 0 : q.started} / ${live.present}</div><div class="muted">students started</div>
       <div class="stat" style="margin-top:10px">${q.done == null ? 0 : q.done}</div><div class="muted">answered every question</div></div>`;
@@ -1206,6 +1207,7 @@ function syncQuizOptions() {
   if (selfPaced) $("quizProjector").checked = false;
   $("quizGraded").disabled = survey; if (survey) $("quizGraded").checked = false;
   $("quizKeepOpenRow").classList.toggle("hidden", !selfPaced); if (!selfPaced) $("quizKeepOpen").checked = false;   // v33.4.3
+  $("quizSelfMinRow").classList.toggle("hidden", !selfPaced);   // v33.5.2
   $("quizMarkVis").disabled = survey;
   $("quizProjector").disabled = perStudent || selfPaced;
   if (perStudent) $("quizProjector").checked = false;
@@ -1305,7 +1307,11 @@ $("nextBtn").onclick = () => {
 };
 $("addTimeBtn").onclick = () => act("t_quiz_add_time", { p_quiz: currentQuiz(), p_seconds: Number($("addTimeSel").value) },
   `+${$("addTimeSel").value} s added to the current question.`);
-$("finishBtn").onclick = () => { if (confirm("Finish the quiz now?")) act("t_quiz_finish", { p_quiz: currentQuiz() }); };
+$("finishBtn").onclick = () => {
+  const q = live && live.quiz;
+  const warn = q && window.cpSelfFinishWarning ? window.cpSelfFinishWarning(q) : "";   // v33.5.2
+  if (confirm(warn + "Finish the quiz now?")) act("t_quiz_finish", { p_quiz: currentQuiz() });
+};
 
 // The group chosen for the next opening, and the runs already done in this session.
 function renderRuns() {
@@ -3587,11 +3593,11 @@ function renderTplList() {
       <td><strong>${esc(t.title)}</strong>${folder === "" && t.folder ? ` <span class="chip">${esc(t.folder)}</span>` : ""}<div class="muted" style="font-size:12px">${esc((t.chapters || []).join(", "))}</div>
         ${t.runs.length ? `<details class="tpl-runs"><summary class="muted">runs</summary>${t.runs.map((r) => `<div>${esc(r.date)} · ${esc(r.class)} · ${esc(r.session)} · ${esc(r.title)} · ${r.status === "finished" ? "finished" : r.status} · ${r.answered} answered</div>`).join("")}</details>` : ""}</td>
       <td>${t.per_student_count ? `${t.count} per student from ${t.pool}` : t.count}${t.shuffle ? "<br><span class='muted'>mixed order</span>" : ""}</td>
-      <td>${KIND_LABEL[t.kind] || esc(t.kind)}${t.pace === "self" ? "<br><span class='muted'>own pace</span>" : ""}${t.graded ? "" : '<br><span class="muted">not graded</span>'}</td>
+      <td>${KIND_LABEL[t.kind] || esc(t.kind)}${t.pace === "self" ? `<br><span class='muted'>own pace${t.self_minutes ? " · " + t.self_minutes + " min" : ""}</span>` : ""}${t.graded ? "" : '<br><span class="muted">not graded</span>'}</td>
       <td>${lastRun(t)}</td>
       <td>${vis(t)}</td>
       <td style="white-space:nowrap">${sessionId ? `<button class="btn gr sm" data-trun="${t.id}" title="Adds a run of this quiz to the session chosen in Live">Run</button> ` : ""}
-        ${t.mine || isTeacher() ? `<button class="btn sec sm" data-tedit="${t.id}">Edit</button> ` : ""}<button class="btn sec sm" data-tdup="${t.id}">Duplicate</button>
+        ${t.mine || isTeacher() ? `<button class="btn sec sm" data-tedit="${t.id}">Edit</button> ` : ""}<button class="btn sec sm" data-tdup="${t.id}">Duplicate</button> <button class="btn sec sm" data-tprev="${t.id}" title="See this quiz as a student sees it (nothing is saved)">👁 Preview</button>
         ${t.mine || isTeacher() ? `<button class="btn sec sm" data-tdel="${t.id}" title="Delete">🗑</button>` : ""}</td></tr>`).join("") + `</tbody></table></div>`
     : `<p class="muted">No prepared quiz in this folder.</p>`;
   if (window.onTplList) window.onTplList();
@@ -3601,8 +3607,10 @@ function renderTplList() {
 
 $("tplList").addEventListener("click", async (ev) => {
   const b = ev.target.closest("button"); if (!b) return;
-  const t = tplList.find((x) => x.id === (b.dataset.tedit || b.dataset.tdup || b.dataset.trun || b.dataset.tdel));
+  const t = tplList.find((x) => x.id === (b.dataset.tedit || b.dataset.tdup || b.dataset.trun || b.dataset.tdel || b.dataset.tprev));
   if (!t) return;
+  if (b.dataset.tprev) { if (!allQuestions.length || !allQuestions[0].hasOwnProperty("num_spec")) allQuestions = await rpc("t_list_questions", { p_module: null, p_class: classId });
+    window.cpStudentPreview(t, allQuestions); return; }   // v33.5.2
   if (b.dataset.tedit) { openTplEditor(t); return; }
   if (b.dataset.tdup) {
     const title = prompt("Title of the copy (same questions and settings):", t.title + " (copy)");
@@ -3644,6 +3652,7 @@ async function openTplEditor(t) {
   $("quizGraded").checked = d.graded; $("quizMarkVis").value = d.mark_visibility || "end"; $("quizKeepOpen").checked = !!d.keep_open;
   $("quizKeepOpenRow").classList.toggle("hidden", d.pace !== "self"); $("quizTotal").value = Number(d.total_points); $("quizScoring").value = d.scoring; $("quizReveal").value = d.reveal_mode;
   $("quizTime").value = d.time_override ? String(d.time_override) : ""; $("quizShuffle").checked = d.shuffle;
+  $("quizSelfMin").value = d.self_minutes ? String(d.self_minutes) : "";   // v33.5.2
   $("quizPerStudent").checked = !!d.per_student_count; $("quizPerStudentN").value = d.per_student_count || 5;
   $("quizProjector").checked = d.show_on_projector; $("quizShowCount").checked = d.show_answer_count;
   tplPicked = d.question_ids.filter((id) => allQuestions.some((q) => q.id === id));
@@ -3693,7 +3702,9 @@ $("tplSaveBtn").onclick = async () => {
     total_points: Number($("quizTotal").value) || 20, scoring: $("quizScoring").value, reveal_mode: $("quizReveal").value,
     time_override: $("quizTime").value ? Number($("quizTime").value) : null, per_student_count: perStudent,
     show_on_projector: $("quizProjector").checked, show_answer_count: $("quizShowCount").checked,
-    draw_rules: $("drawAgain").checked ? drawRulesOfForm() : [], draw_passes: $("drawAgain").checked ? Number($("drawPasses").value) || 1 : null };
+    draw_rules: $("drawAgain").checked ? drawRulesOfForm() : [], draw_passes: $("drawAgain").checked ? Number($("drawPasses").value) || 1 : null,
+    self_minutes: $("quizPace").value === "self" && $("quizSelfMin").value ? Number($("quizSelfMin").value) : null };   // v33.5.2
+  if (data.self_minutes != null && !(data.self_minutes >= 1 && data.self_minutes <= 300)) { toast("Time limit: 1 to 300 minutes, or empty.", "error"); return; }
   try {
     await rpc("t_save_template", { p_class: classId, p_id: tplEditing, p_data: data });
     toast(tplEditing ? "Quiz saved (next runs use the new version)." : `Quiz "${data.title}" prepared. Run it from the Live tab.`, "ok");
