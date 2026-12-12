@@ -200,11 +200,23 @@
     }
     body.innerHTML = html;
   }
+  // same rule as the server (v33.5.2a): the station must exist in every question with per-station values
+  function stations() {
+    const vq = P.items.map((it) => it.q).filter((q) => q.qtype === "number" && q.num_spec && q.num_spec.variants);
+    if (!vq.length) return [];
+    return Object.keys(vq[0].num_spec.variants).filter((k) => /^\d+$/.test(k) && vq.every((q) => k in q.num_spec.variants)).map(Number).sort((a, b) => a - b);
+  }
+  function stationOk(v) {
+    const ok = stations();
+    if (!v || v < 1 || v > 99) { toast("Type the number of your station (1 to 99).", "error"); return false; }
+    if (ok.length && !ok.includes(v)) { toast(`Station ${v} does not exist in this test: type the number written on your station (${ok[0]} to ${ok[ok.length - 1]}).`, "error"); return false; }
+    return true;
+  }
   function onClick(ev) {
     if (!P) return;
     const el = ev.target;
-    if (el.id === "cpPrevVariantBtn") { const v = Number(document.getElementById("cpPrevVariant").value); if (!v) { toast("Type the number of your station.", "error"); return; } P.variant = v; draw(); return; }
-    if (el.id === "cpPrevStation") { const v = Number(prompt("Station number:", P.variant)); if (v) { P.variant = v; draw(); } return; }
+    if (el.id === "cpPrevVariantBtn") { const v = Number(document.getElementById("cpPrevVariant").value); if (stationOk(v)) { P.variant = v; draw(); } return; }
+    if (el.id === "cpPrevStation") { const v = Number(prompt("Station number:", P.variant)); if (v && stationOk(v)) { P.variant = v; draw(); } return; }
     if (el.id === "cpPrevJump") { ev.preventDefault(); P.end = Date.now() + 10000; draw(); return; }
     if (el.id === "cpPrevPrev") { P.current--; draw(); return; }
     if (el.id === "cpPrevNext") { P.current++; draw(); return; }
