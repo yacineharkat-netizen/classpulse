@@ -1,0 +1,24 @@
+/* ClassPulse v34: project space (shared by the team page and the Supervision tab) */
+.ps h2 { word-break: break-word; }
+.ps-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ps-chip { display: inline-block; padding: 6px 10px; border-radius: 16px; background: var(--ice); color: var(--navy); text-decoration: none; font-size: 14px; }
+.ps-tabs { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+.ps-tabs button { white-space: nowrap; flex: 0 0 auto; }
+.ps-form { background: #F5F8FB; margin: 8px 0; }
+.ps-form input, .ps-form select, .ps-form textarea { box-sizing: border-box; }
+.ps-who { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.ps-tick { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 4px 8px; border: 1px solid #DCE4EC; border-radius: 14px; background: #fff; font-weight: normal; }
+.ps-tick input { width: auto; margin: 0; }
+.ps-dl { display: block; }
+.ps-editing { outline: 2px solid var(--orange); }
+.ps-log { font-size: 14px; line-height: 1.5; max-height: 60vh; overflow-y: auto; }
+.ps-log > div { padding: 3px 0; border-bottom: 1px solid #EEF3F8; }
+.ps-steps { margin: 6px 0; padding-left: 20px; }
+.ps-steps li { margin: 3px 0; }
+.ps-spell { font-size: 13px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.ps-spell button { padding: 2px 8px; }
+@media (max-width: 600px) {
+  .ps .row { flex-wrap: wrap; }
+  .ps .file-row a { word-break: break-word; }
+  .ps-form button { min-height: 40px; }
+}
