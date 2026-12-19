@@ -1,0 +1,34 @@
+# Calls the keep_alive() function once a day so the free Supabase project
+# is never paused for inactivity. The key below is the public publishable
+# key already shipped in config.js; it can only call the exposed functions.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "17 6 * * *"   # every day at 06:17 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call keep_alive
+        env:
+          SUPABASE_URL: https://iuhhdkirmbzmpjeyyuvp.supabase.co
+          SUPABASE_KEY: sb_publishable_aJhZsCv8Ij-A4RKC6lXfbA_bJxDoUqE
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o response.txt -w '%{http_code}' -X POST \
+              "$SUPABASE_URL/rest/v1/rpc/keep_alive" \
+              -H "apikey: $SUPABASE_KEY" \
+              -H "Content-Type: application/json" -d '{}')
+            echo "Attempt $attempt: HTTP $code - $(cat response.txt)"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 30
+          done
+          echo "Supabase did not answer after 3 attempts"
+          exit 1
