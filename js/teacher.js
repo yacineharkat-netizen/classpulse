@@ -907,7 +907,7 @@ function sendLiveToMini(att) {
 let attCodeDue = 0;
 async function renderAttendanceCode() {
   const s = live.session;
-  const endedShut = !!s.ended_at && !s.attendance_until;   // v33.4: a past session left open for days shows its code
+  const endedShut = !!s.ended_at && !s.attendance_until && !s.attendance_forever;   // v33.4: a past session left open (until a date or until closed) shows its code
   $("attCodeBox").classList.toggle("hidden", !s.attendance_open || endedShut);
   if (!s.attendance_open || endedShut) { attCodeShown = ""; attCodeDue = 0; return; }
   if (attCodeShown && Date.now() < attCodeDue) return;
