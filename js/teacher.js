@@ -790,7 +790,9 @@ let liveFullAt = 0, liveForce = false;
 function liveNeedsFull() {
   if (liveForce || !live || !live.session || live.session.id !== sessionId || Date.now() - liveFullAt > 15000) return true;
   const q = live.quiz;
-  return !!(q && ["lobby", "question", "reveal", "self"].includes(q.phase));
+  // v33.7: a self-paced test changes slowly (answers come one by one): the full view every 5 s, the version number between
+  if (q && q.phase === "self") return Date.now() - liveFullAt > 5000;
+  return !!(q && ["lobby", "question", "reveal"].includes(q.phase));
 }
 async function refreshLiveNow() {
   if (!sessionId) return;

@@ -325,9 +325,15 @@ async function fetchState(fromPoll) {
   // v33.4.1: a regular poll outside a running quiz first asks one number (the version of the session); the whole
   // screen is loaded only when it changed, or every 30 s. On 11/11, 80 phones loaded everything every few seconds.
   const q0 = state && state.quiz, running = q0 && ["lobby", "question", "reveal", "self"].includes(q0.phase);
-  if (fromPoll && state && !running && Date.now() - stateFullAt < 30000) {
+  // v33.7: during a self-paced test the questions do not change: the phone asks the small version number (which also
+  // tells the teacher it is still connected) and reloads the whole test only when the teacher changed something,
+  // or every 30 s to keep the timer right. Before, 100 phones reloaded the whole test (about 15 KB) every 3 s.
+  const selfPaced = running && q0.phase === "self";
+  if (fromPoll && state && (!running || selfPaced) && Date.now() - stateFullAt < 30000) {
     try {
-      const v = await rpc("s_state_version", { p_code: sessionCode });
+      const v = selfPaced
+        ? await rpc("s_poll", { p_device: deviceToken, p_code: sessionCode })
+        : await rpc("s_state_version", { p_code: sessionCode });
       pollFails = 0;
       if (v != null && String(v) === String(state.version)) return;
     } catch (e) { pollFails++; return; }
