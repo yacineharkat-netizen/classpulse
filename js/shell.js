@@ -196,7 +196,7 @@ async function shNotifState() {
     : Notification.permission === "denied" ? "Blocked by the browser: allow the notifications in the settings of this site." : "Off on this device.";
   try {
     const reg = pushPossible() && await navigator.serviceWorker.getRegistration("sw-push.js"), sub = reg && await reg.pushManager.getSubscription();
-    if (sub && Notification.permission === "granted") state = "On for this device: messages of the students and requests.";
+    if (sub && Notification.permission === "granted") state = "On for this device: messages of the students, requests and project activity.";
   } catch (e) { /* keep */ }
   $("tNotifState").textContent = state;
   const ask = pushPossible() && Notification.permission === "default" && shStore("cp_tpush_later") !== "1" && shStore("cp_tpush") !== "on";

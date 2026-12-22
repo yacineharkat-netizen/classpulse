@@ -142,4 +142,17 @@ const v34InitSupervision = initSupervision;
 initSupervision = async function () {
   await v34InitSupervision();
   if ($("supSetBtn")) $("supSetBtn").classList.toggle("hidden", !meIsTeacher);
+  v35OpenFromLink();
 };
+// v35: a tap on a notification of a project opens teacher.html?project=<id>&tab=thread|journal -> straight into that project
+let v35LinkDone = false;
+function v35OpenFromLink() {
+  if (v35LinkDone) return;
+  const q = new URLSearchParams(location.search), id = q.get("project");
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  v35LinkDone = true;
+  const tab = ["thread", "journal", "deliverables", "docs"].includes(q.get("tab")) ? q.get("tab") : "thread";
+  try { history.replaceState(null, "", location.pathname); } catch (e) { /* keep the address */ }
+  showTab("supervision");
+  openProject(id, tab).catch((e) => toast(e.message, "error"));
+}
