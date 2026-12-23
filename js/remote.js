@@ -4,12 +4,21 @@
 // - « Submit » hands the quiz in (one time): after that the answers can no longer change;
 // - at the deadline the quiz closes by itself: the answers saved count, submitted or not;
 // - the mark is shown only if the teacher chose it, once the quiz is closed.
+// v36: online mock exam. Several attempts (« Start attempt 2 »), a « Context » button that opens the page of the
+// teacher (statement, schema, data; no script runs in it), the mark right after each submission if the teacher chose it.
 
 const rqParams = new URLSearchParams(location.search);
 const rqId = rqParams.get("q");
 let rqToken = null, rqData = null, rqClockGap = 0, rqTimer = null;
 const rqDrafts = {}, rqSaving = {}, rqWait = {};
 const RQ_LETTERS = "ABCDEFGH";
+let rqCtxHtml = null;
+
+if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
+  NO_ATTEMPT_LEFT: "You have used all your attempts.",
+  NOT_SUBMITTED: "Submit this attempt first.",
+  REMOTE_QUIZ_NOT_FOUND: "This quiz is not for you, or it was deleted.",
+});
 const rqTime = (t) => new Date(t).toLocaleString([], { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
 async function rqStart() {
@@ -33,7 +42,7 @@ async function rqList() {
     try { (await rpc("s_rq_list", { p_device: t.token }) || []).forEach((q) => cards.push(q)); } catch (e) { /* next */ }
   }
   $("view").innerHTML = cards.length ? cards.map((q) => `<a class="card s-card mp-home rq-home" href="remote.html?q=${encodeURIComponent(q.id)}">
-      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : "closed"}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
+      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : "closed"}${q.max_attempts > 1 ? ` · attempt ${q.attempt} / ${q.max_attempts}` : ""}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
     : `<div class="card"><p class="muted">No remote quiz for you at the moment.</p><a href="index.html"><button>Home</button></a></div>`;
 }
 
@@ -73,7 +82,10 @@ function rqRender() {
   let head;
   if (!d.open) head = `<div class="card"><p><strong>This quiz is closed.</strong> ${d.submitted_at ? "You submitted it " + esc(rqTime(d.submitted_at)) + "." : done ? "Your saved answers count." : "You did not answer."}</p>
       ${d.mark != null ? `<p class="rq-mark">Your mark: <strong>${Number(d.mark).toFixed(2)} / ${Number(d.total_points)}</strong></p>` : ""}</div>`;
-  else if (d.submitted_at) head = `<div class="card"><p><strong>✓ Submitted</strong> ${esc(rqTime(d.submitted_at))}. Your answers can no longer change.</p></div>`;
+  else if (d.submitted_at) head = `<div class="card"><p><strong>✓ Submitted</strong> ${esc(rqTime(d.submitted_at))}. ${d.can_retry ? "These answers can no longer change." : "Your answers can no longer change."}</p>
+      ${d.attempt_mark != null ? `<p class="rq-mark">Mark of this attempt: <strong>${Number(d.attempt_mark).toFixed(2)} / ${Number(d.total_points)}</strong>${d.max_attempts > 1 ? `<br>Mark kept (${d.keep_mode === "last" ? "last attempt" : "best attempt"}): <strong>${Number(d.mark).toFixed(2)} / ${Number(d.total_points)}</strong>` : ""}</p>` : ""}
+      ${d.can_retry ? `<button id="rqRetry" style="width:100%">Start attempt ${d.attempt + 1} (${d.max_attempts - d.attempt} left)</button>
+        <p class="muted small-t">${d.keep_mode === "last" ? "Careful: the last attempt counts, even if it is worse." : "The best of your attempts counts."}</p>` : ""}</div>`;
   else head = `<div class="card"><p>Answer at your pace: each answer is saved at once, you can come back later. Then press <strong>Submit</strong>.
       <br><span class="muted">Deadline: ${esc(rqTime(d.closes_at))} · <span id="rqLeft">${esc(rqLeftText(rqLeft()))}</span>. At the deadline, the answers saved count even if not submitted.</span></p></div>`;
   const items = (d.items || []).map((it) => {
@@ -92,10 +104,14 @@ function rqRender() {
     return `<div class="rq-item ${ok ? "done" : ""}" id="rqItem${it.index}"><div class="rq-qt">${it.index + 1}. ${esc(it.text)}</div>${body}
       <div class="rq-saved" id="rqSaved${it.index}">${ok ? "✓ saved" : ""}</div></div>`;
   }).join("");
-  $("view").innerHTML = `<div class="card"><strong style="font-size:18px">${esc(d.title)}</strong><div class="muted">${esc(d.class || "")} · ${esc(d.student.last_name)} ${esc(d.student.first_name)}</div></div>
-    ${head}${items}
+  const past = (d.attempts || []).length ? `<div class="card small-t">Earlier attempts: ${d.attempts.map((t) => `n° ${t.n}${t.mark != null ? " → " + Number(t.mark).toFixed(2) + " / " + Number(d.total_points) : ""}`).join(" · ")}</div>` : "";
+  $("view").innerHTML = `<div class="card"><strong style="font-size:18px">${esc(d.title)}</strong><div class="muted">${esc(d.class || "")} · ${esc(d.student.last_name)} ${esc(d.student.first_name)}${d.max_attempts > 1 ? ` · attempt ${d.attempt} / ${d.max_attempts}` : ""}</div></div>
+    ${d.has_context ? `<button id="rqCtxBtn" class="rq-ctx-btn" style="position:fixed;top:10px;right:10px;z-index:50;width:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)">📄 Context</button>` : ""}
+    ${head}${past}${items}
     ${edit ? `<div class="rq-bottom"><button id="rqSubmit" style="width:100%">Submit (${done} / ${n} answered)</button></div>` : ""}
     <p><a href="index.html">⌂ Home</a></p>`;
+  if ($("rqCtxBtn")) $("rqCtxBtn").onclick = rqContext;
+  if ($("rqRetry")) $("rqRetry").onclick = rqRetry;
   if (!edit) return;
   document.querySelectorAll("[data-rqk]").forEach((b) => b.onclick = () => rqTap(Number(b.dataset.rqi), Number(b.dataset.rqk)));
   document.querySelectorAll("[data-rqnum]").forEach((b) => b.onclick = () => rqSaveNumber(Number(b.dataset.rqnum)));
@@ -147,6 +163,39 @@ async function rqSubmit() {
   const b = $("rqSubmit"); b.disabled = true;
   try { await rpc("s_rq_submit", { p_device: rqToken, p_id: rqId }); toast("Submitted ✓", "ok"); await rqRefresh(); }
   catch (e) { toast(e.message, "error"); b.disabled = false; }
+}
+
+async function rqRetry() {
+  if (!confirm(`Start attempt ${rqData.attempt + 1}? The questions come back empty. Your mark of this attempt is kept.`)) return;
+  const b = $("rqRetry"); b.disabled = true;
+  try {
+    await rpc("s_rq_retry", { p_device: rqToken, p_id: rqId });
+    Object.keys(rqDrafts).forEach((k) => delete rqDrafts[k]);
+    toast(`Attempt ${rqData.attempt + 1}: good luck.`, "ok");
+    await rqRefresh();
+    window.scrollTo(0, 0);
+  } catch (e) { toast(e.message, "error"); b.disabled = false; }
+}
+
+// The context page of the teacher, in a window above the questions (no script runs in it).
+async function rqContext() {
+  if (rqCtxHtml === null) {
+    try { rqCtxHtml = (await rpc("s_rq_context", { p_device: rqToken, p_id: rqId })).html || ""; }
+    catch (e) { toast(e.message, "error"); return; }
+  }
+  let ov = $("rqCtxOverlay");
+  if (!ov) {
+    ov = document.createElement("div");
+    ov.id = "rqCtxOverlay";
+    ov.style.cssText = "position:fixed;inset:0;z-index:1000;background:rgba(11,37,69,.55);display:flex;flex-direction:column;padding:8px";
+    ov.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;background:#fff;border-radius:10px 10px 0 0;padding:6px 10px">
+        <strong>Context</strong><button id="rqCtxClose" style="width:auto">✕ Back to the questions</button></div>
+      <iframe id="rqCtxFrame" sandbox="" referrerpolicy="no-referrer" title="Context" style="flex:1;width:100%;border:0;background:#fff;border-radius:0 0 10px 10px"></iframe>`;
+    document.body.appendChild(ov);
+    $("rqCtxClose").onclick = () => { ov.style.display = "none"; };
+    $("rqCtxFrame").srcdoc = rqCtxHtml || "<p>No context page.</p>";
+  }
+  ov.style.display = "flex";
 }
 
 rqStart();

@@ -4,8 +4,20 @@
 // - the list: open / closed, how many started and submitted; extend, close now, delete;
 // - the results: counts per option (survey) or the right option (graded), one row per student, Excel export.
 // Kept apart from the sessions: no attendance, no absence, not in the marks columns.
+// v36: online mock exam. Attempts (1 to 5, best or last mark kept), chosen students only, a context page
+// (HTML uploaded by the teacher, shown next to the questions), the mark shown right after each submission.
 
-const RQ = { data: null, open: null, res: null };
+const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null };
+const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
+
+if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
+  BAD_ATTEMPTS: "The number of attempts must be between 1 and 5.",
+  BAD_KEEP_MODE: "Choose which mark is kept: the best or the last.",
+  BAD_STUDENTS: "One of the chosen students is not in this class any more: choose again.",
+  CONTEXT_TOO_BIG: "The context page is too big (600 KB at most): remove the pictures, or make them smaller.",
+  BAD_OPTION: "Invalid option.",
+  REMOTE_QUIZ_NOT_FOUND: "Remote quiz not found.",
+});
 
 if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.class.includes("remote")) SPACE_TABS.class.push("remote");
 if (typeof TAB_LABEL !== "undefined") TAB_LABEL.remote = "Remote quiz";
@@ -13,12 +25,82 @@ document.addEventListener("cp-tab", (e) => { if (e.detail === "remote") rqLoad()
 if (typeof selectClass === "function") {
   const rqSelectBefore = selectClass;
   // eslint-disable-next-line no-global-assign
-  selectClass = async function (id) { await rqSelectBefore(id); RQ.open = null; if (activeTab === "remote") rqLoad(); };
+  selectClass = async function (id) { await rqSelectBefore(id); RQ.open = null; RQ.students = null; if (activeTab === "remote") rqLoad(); };
 }
 
 const rqWhen = (t) => t ? new Date(t).toLocaleString([], { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 const rqLocal = (t) => { const d = new Date(t); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const rqGroup = (g) => g ? g.replace(":", " ") : "Whole class";
+const rqWho = (q) => q.student_ids && q.student_ids.length ? `${q.student_ids.length} chosen student${q.student_ids.length > 1 ? "s" : ""}` : rqGroup(q.group);
+const rqNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const rqKeepText = (q) => q.max_attempts > 1 ? `${q.max_attempts} attempts, ${q.keep_mode === "last" ? "last" : "best"} mark kept` : "1 attempt";
+
+async function rqStudents() {
+  if (!RQ.students) RQ.students = ((await rpc("t_list_students", { p_class: classId })) || []).filter((s) => !s.removed && !s.removed_at);
+  return RQ.students;
+}
+
+// The checklist of students (create form and settings of a quiz).
+function rqPickerHtml(prefix) {
+  return `<div class="rq-pick" id="${prefix}Pick">
+      <input type="search" id="${prefix}PickFind" placeholder="Search a name or a student number">
+      <div class="row-actions" style="margin:6px 0"><span class="muted small-t" id="${prefix}PickCount"></span>
+        <button class="btn sec sm" type="button" id="${prefix}PickNone">Untick all</button></div>
+      <div class="rq-pick-list" id="${prefix}PickList" style="max-height:260px;overflow:auto;border:1px solid #E3E9EF;border-radius:10px;padding:6px"></div></div>`;
+}
+async function rqPickerFill(prefix) {
+  const list = $(prefix + "PickList");
+  list.innerHTML = `<p class="muted small-t">Loading the students…</p>`;
+  let all;
+  try { all = await rqStudents(); } catch (e) { list.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  const draw = () => {
+    const f = rqNorm($(prefix + "PickFind").value);
+    const shown = all.filter((s) => !f || rqNorm(`${s.last_name} ${s.first_name} ${s.matricule}`).includes(f));
+    list.innerHTML = shown.map((s) => `<label class="tick" style="display:flex;gap:8px;align-items:center;margin:2px 0">
+        <input type="checkbox" style="width:auto;margin:0" data-rqpick="${s.id}" ${RQ.picked.has(s.id) ? "checked" : ""}>
+        <span><strong>${esc(s.last_name)}</strong> ${esc(s.first_name)} <span class="muted small-t">${esc(s.matricule)}${s.td_group ? " · " + esc(s.td_group) : ""}</span></span></label>`).join("")
+      || `<p class="muted small-t">Nobody for this search.</p>`;
+    list.querySelectorAll("[data-rqpick]").forEach((c) => c.onchange = () => { c.checked ? RQ.picked.add(c.dataset.rqpick) : RQ.picked.delete(c.dataset.rqpick); count(); });
+    count();
+  };
+  const count = () => { $(prefix + "PickCount").textContent = `${RQ.picked.size} chosen`; };
+  $(prefix + "PickFind").oninput = draw;
+  $(prefix + "PickNone").onclick = () => { RQ.picked.clear(); draw(); };
+  draw();
+}
+
+// Read the context page chosen by the teacher (an .html file, shown to the students without its scripts).
+function rqReadContext(input) {
+  return new Promise((resolve, reject) => {
+    const f = input.files && input.files[0];
+    if (!f) { resolve(null); return; }
+    if (!/\.html?$/i.test(f.name)) { reject(new Error("Choose an .html file for the context page.")); return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      const html = String(rd.result || "");
+      if (html.length > RQ_CONTEXT_MAX) reject(new Error(ERROR_MESSAGES.CONTEXT_TOO_BIG)); else resolve(html);
+    };
+    rd.onerror = () => reject(new Error("Unreadable file."));
+    rd.readAsText(f);
+  });
+}
+
+// Show a context page in a window above the page (no script runs in it).
+function rqShowContext(title, html) {
+  let ov = $("rqCtxOverlay");
+  if (!ov) {
+    ov = document.createElement("div");
+    ov.id = "rqCtxOverlay";
+    ov.style.cssText = "position:fixed;inset:0;z-index:1000;background:rgba(11,37,69,.55);display:flex;flex-direction:column;padding:10px";
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;background:#fff;border-radius:10px 10px 0 0;padding:8px 12px">
+      <strong>${esc(title)}</strong><button class="btn sm" id="rqCtxClose">✕ Close</button></div>
+    <iframe id="rqCtxFrame" sandbox="" referrerpolicy="no-referrer" style="flex:1;width:100%;border:0;background:#fff;border-radius:0 0 10px 10px"></iframe>`;
+  $("rqCtxFrame").srcdoc = html || "<p>No context page.</p>";
+  ov.style.display = "flex";
+  $("rqCtxClose").onclick = () => { ov.style.display = "none"; $("rqCtxFrame").srcdoc = ""; };
+}
 
 async function rqLoad() {
   const box = $("rqBox");
@@ -45,10 +127,19 @@ function rqRender() {
       ${(d.templates || []).length ? `<div class="form-grid rq-form">
         <label>Prepared quiz <select id="rqTpl"><option value="">— choose —</option>${tplOptions}</select></label>
         <label>Deadline <input type="datetime-local" id="rqUntil" value="${rqLocal(def)}"></label>
-        <label>Who <select id="rqGroup"><option value="">Whole class</option>${(d.groups || []).map((g) => `<option value="${esc(g)}">${esc(rqGroup(g))}</option>`).join("")}</select></label>
+        <label>Who <select id="rqGroup"><option value="">Whole class</option>${(d.groups || []).map((g) => `<option value="${esc(g)}">${esc(rqGroup(g))}</option>`).join("")}
+          <option value="__pick">Chosen students…</option></select></label>
       </div>
+      <div id="rqPickBox" class="hidden">${rqPickerHtml("rqNew")}</div>
+      <div class="form-grid rq-form">
+        <label>Attempts per student <select id="rqAttempts">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
+        <label id="rqKeepLbl" class="hidden">Mark kept <select id="rqKeep"><option value="best">The best attempt</option><option value="last">The last attempt</option></select></label>
+        <label>Context page (optional) <input type="file" id="rqCtxFile" accept=".html,.htm,text/html"></label>
+      </div>
+      <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.</p>
       <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqNotify" checked> Notify the phones (students who turned the notifications on)</label>
-      <label class="tick"><input type="checkbox" id="rqShowMark"> Graded quiz: show the mark to the student once the quiz is closed</label></div>
+      <label class="tick"><input type="checkbox" id="rqShowMark"> Graded quiz: show the mark to the student once the quiz is closed</label>
+      <label class="tick"><input type="checkbox" id="rqMarkAfter"> Graded quiz: show the mark right after each submission (the right answers stay hidden)</label></div>
       <div class="row-actions"><button id="rqCreate" class="btn">Send the quiz</button></div>`
       : `<p class="muted">No prepared quiz yet: prepare one first (Quizzes › Prepared quizzes), then come back.</p>`}
     </div>
@@ -57,7 +148,7 @@ function rqRender() {
       ${(d.quizzes || []).length ? `<div class="mp-scroll"><table class="mp-table rq-table"><thead><tr><th>Quiz</th><th>Who</th><th>Deadline</th><th>Status</th><th>Started</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${d.quizzes.map((q) => `<tr>
           <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
-          <td class="small-t">${esc(rqGroup(q.group))}</td>
+          <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}</div></td>
           <td class="small-t">${esc(rqWhen(q.closed_at || q.closes_at))}</td>
           <td>${q.open ? `<span class="chip green">open</span>` : `<span class="chip">closed</span>`}</td>
           <td>${q.started} / ${q.eligible}</td>
@@ -68,7 +159,16 @@ function rqRender() {
             <button class="btn sec sm" data-rqdel="${q.id}" title="Delete the quiz and its answers">✕</button></td></tr>`).join("")}
         </tbody></table></div>` : `<p class="muted">None yet.</p>`}
     </div>`;
-  if ($("rqCreate")) $("rqCreate").onclick = rqCreate;
+  if ($("rqCreate")) {
+    $("rqCreate").onclick = rqCreate;
+    RQ.picked = new Set();
+    $("rqGroup").onchange = () => {
+      const pick = $("rqGroup").value === "__pick";
+      $("rqPickBox").classList.toggle("hidden", !pick);
+      if (pick) rqPickerFill("rqNew");
+    };
+    $("rqAttempts").onchange = () => $("rqKeepLbl").classList.toggle("hidden", Number($("rqAttempts").value) < 2);
+  }
   box.querySelectorAll("[data-rqres]").forEach((b) => b.onclick = () => rqOpenResults(b.dataset.rqres));
   box.querySelectorAll("[data-rqext]").forEach((b) => b.onclick = () => rqExtend(b.dataset.rqext));
   box.querySelectorAll("[data-rqclose]").forEach((b) => b.onclick = () => rqClose(b.dataset.rqclose));
@@ -79,10 +179,17 @@ async function rqCreate() {
   const tpl = $("rqTpl").value, until = $("rqUntil").value;
   if (!tpl) { toast("Choose a prepared quiz.", "error"); return; }
   if (!until) { toast("Choose the deadline.", "error"); return; }
+  const pick = $("rqGroup").value === "__pick";
+  if (pick && !RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
+  let html;
+  try { html = await rqReadContext($("rqCtxFile")); } catch (e) { toast(e.message, "error"); return; }
+  const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked };
+  if (pick) opts.students = [...RQ.picked];
+  if (html) opts.context_html = html;
   const btn = $("rqCreate"); btn.disabled = true;
   try {
-    await rpc("t_rq_create", { p_class: classId, p_template: tpl, p_closes_at: new Date(until).toISOString(),
-      p_group: $("rqGroup").value, p_show_mark: $("rqShowMark").checked, p_notify: $("rqNotify").checked });
+    await rpc("t_rq_create_v36", { p_class: classId, p_template: tpl, p_closes_at: new Date(until).toISOString(),
+      p_group: pick ? "" : $("rqGroup").value, p_show_mark: $("rqShowMark").checked, p_notify: $("rqNotify").checked, p_opts: opts });
     toast("Remote quiz sent.", "ok");
     await rqLoad();
   } catch (e) { toast(e.message, "error"); btn.disabled = false; }
@@ -144,13 +251,14 @@ function rqRenderResults() {
     return `<div class="rq-q"><div><strong>${i + 1}.</strong> ${esc(qq.text)} <span class="muted small-t">${qq.answers} answers${qq.survey ? " · survey" : ""}</span></div>${body}</div>`;
   }).join("");
   const graded = q.graded && Number(r.max) > 0;
+  const multi = q.max_attempts > 1 || sts.some((s) => (s.attempts || []).length);
   box.innerHTML = `
     <div class="card">
       <div class="row-actions" style="justify-content:space-between;align-items:center">
         <button class="btn sec sm" id="rqBack">← Remote quizzes</button>
         <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button></span></div>
       <h3>${esc(q.title)}</h3>
-      <p class="small-t">${esc(rqGroup(q.group))} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
+      <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
         · ${q.graded ? `graded /${Number(q.total_points)}` : "survey"}</p>
       <div class="mp-kpis"><div><strong>${q.eligible}</strong><span>students</span></div><div><strong>${q.started}</strong><span>started</span></div><div><strong>${q.submitted}</strong><span>submitted</span></div>
         ${graded ? `<div><strong>${rqAvg(sts)}</strong><span>average /${Number(q.total_points)}</span></div>` : ""}</div>
@@ -160,17 +268,19 @@ function rqRenderResults() {
         ${q.graded ? `<label class="tick" style="margin:0"><input type="checkbox" id="rqSm" ${q.show_mark ? "checked" : ""}> Show the mark to the students once closed</label>` : ""}
       </div>
     </div>
+    ${rqSettingsHtml(q)}
     <div class="card"><h3 style="margin-top:0">Questions</h3>${qHtml}</div>
     <div class="card"><h3 style="margin-top:0">Students</h3>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th><th>Answered</th><th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${multi ? "<th>Attempt</th>" : ""}<th>Answered</th><th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
       ${sts.map((s) => `<tr><td><strong>${esc(s.last_name)}</strong> ${esc(s.first_name)}<div class="muted small-t">${esc(s.matricule)}</div></td>
         <td class="small-t">${esc([s.td, s.tp].filter(Boolean).join(" · "))}</td>
+        ${multi ? `<td>${s.attempt || 1} / ${q.max_attempts}</td>` : ""}
         <td>${s.answered} / ${qs.length}</td>
         <td class="small-t">${s.submitted_at ? esc(rqWhen(s.submitted_at)) : s.answered ? `<span class="muted">not submitted</span>` : "—"}</td>
-        ${graded ? `<td>${s.mark == null ? "—" : Number(s.mark).toFixed(2)}</td>` : ""}
+        ${graded ? `<td>${s.mark == null ? "—" : `<strong>${Number(s.mark).toFixed(2)}</strong>`}${rqHistory(s)}</td>` : ""}
         <td>${s.submitted_at && q.open ? `<button class="btn sec sm" data-rqreopen="${s.id}" title="He may change his answers again">Let him change</button>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="6" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
-      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.</p>
+      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}</p>
     </div>`;
   $("rqBack").onclick = () => { RQ.open = null; rqLoad(); };
   $("rqReload").onclick = () => rqOpenResults(q.id);
@@ -181,6 +291,7 @@ function rqRenderResults() {
     try { await rpc("t_rq_update", { p_id: q.id, p_closes_at: null, p_close: false, p_show_mark: e.target.checked }); toast("Saved.", "ok"); }
     catch (err) { toast(err.message, "error"); e.target.checked = !e.target.checked; }
   };
+  rqSettingsWire(q);
   box.querySelectorAll("[data-rqreopen]").forEach((b) => b.onclick = async () => {
     try { await rpc("t_rq_reopen_student", { p_id: q.id, p_student: b.dataset.rqreopen }); toast("He can change his answers again.", "ok"); rqOpenResults(q.id); }
     catch (e) { toast(e.message, "error"); }
@@ -192,14 +303,65 @@ function rqAvg(sts) {
   return m.length ? (m.reduce((a, b) => a + b, 0) / m.length).toFixed(2) : "—";
 }
 
+function rqHistory(s) {
+  const a = (s.attempts || []).filter((t) => t.mark != null);
+  return a.length ? `<div class="muted small-t">before: ${a.map((t) => Number(t.mark).toFixed(2)).join(", ")}</div>` : "";
+}
+
+// v36: settings of a sent quiz (attempts, mark kept, students, context page, mark after each submission).
+function rqSettingsHtml(q) {
+  return `<div class="card"><h3 style="margin-top:0">Settings</h3>
+    <div class="form-grid rq-form">
+      <label>Attempts per student <select id="rqSetAtt">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === q.max_attempts ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <label>Mark kept <select id="rqSetKeep"><option value="best" ${q.keep_mode !== "last" ? "selected" : ""}>The best attempt</option><option value="last" ${q.keep_mode === "last" ? "selected" : ""}>The last attempt</option></select></label>
+      <label>Who <select id="rqSetWho"><option value="all" ${q.student_ids ? "" : "selected"}>${esc(rqGroup(q.group))}</option><option value="pick" ${q.student_ids ? "selected" : ""}>Chosen students…</option></select></label>
+    </div>
+    <div id="rqSetPickBox" class="${q.student_ids ? "" : "hidden"}">${rqPickerHtml("rqSet")}</div>
+    ${q.graded ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetAfter" ${q.mark_after_submit ? "checked" : ""}> Show the mark right after each submission</label></div>` : ""}
+    <p class="small-t">Context page: ${q.has_context ? `<strong>yes</strong> (${Math.ceil(q.context_size / 1024)} KB) <button class="btn sec sm" id="rqSetCtxSee">See it</button> <button class="btn sec sm" id="rqSetCtxDel">Remove</button>` : "none"}
+      · <label style="display:inline">${q.has_context ? "Replace" : "Add"}: <input type="file" id="rqSetCtxFile" accept=".html,.htm,text/html" style="width:auto"></label></p>
+    <div class="row-actions"><button class="btn" id="rqSetSave">Save the settings</button></div></div>`;
+}
+
+function rqSettingsWire(q) {
+  RQ.picked = new Set(q.student_ids || []);
+  if (q.student_ids) rqPickerFill("rqSet");
+  $("rqSetWho").onchange = () => {
+    const pick = $("rqSetWho").value === "pick";
+    $("rqSetPickBox").classList.toggle("hidden", !pick);
+    if (pick) rqPickerFill("rqSet");
+  };
+  if ($("rqSetCtxSee")) $("rqSetCtxSee").onclick = async () => {
+    try { const c = await rpc("t_rq_context", { p_id: q.id }); rqShowContext(c.title, c.html); } catch (e) { toast(e.message, "error"); }
+  };
+  if ($("rqSetCtxDel")) $("rqSetCtxDel").onclick = async () => {
+    if (!confirm("Remove the context page of this quiz?")) return;
+    try { await rpc("t_rq_set", { p_id: q.id, p_opts: { context_html: null } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
+  };
+  $("rqSetSave").onclick = async () => {
+    const opts = { max_attempts: Number($("rqSetAtt").value), keep_mode: $("rqSetKeep").value };
+    if ($("rqSetAfter")) opts.mark_after_submit = $("rqSetAfter").checked;
+    if ($("rqSetWho").value === "pick") {
+      if (!RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
+      opts.students = [...RQ.picked];
+    } else opts.students = null;
+    if (q.student_ids && opts.students === null && !confirm("Open the quiz to the whole class again?")) return;
+    try { const html = await rqReadContext($("rqSetCtxFile")); if (html) opts.context_html = html; } catch (e) { toast(e.message, "error"); return; }
+    const b = $("rqSetSave"); b.disabled = true;
+    try { await rpc("t_rq_set", { p_id: q.id, p_opts: opts }); toast("Saved.", "ok"); await rqOpenResults(q.id); }
+    catch (e) { toast(e.message, "error"); b.disabled = false; }
+  };
+}
+
 function rqExport() {
   const r = RQ.res, q = r.quiz, qs = r.questions || [], sts = r.students || [];
   const graded = q.graded && Number(r.max) > 0;
   const wb = XLSX.utils.book_new();
-  const head = ["Student number", "Last name", "First name", "TD", "TP", "Answered", "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points)] : []),
+  const head = ["Student number", "Last name", "First name", "TD", "TP", "Attempt", "Answered", "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
     ...qs.map((qq, i) => `Q${i + 1}${qq.ref ? " " + qq.ref : ""}`)];
-  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", s.answered, s.submitted_at ? rqWhen(s.submitted_at) : "",
-    ...(graded ? [s.score == null ? "" : Number(s.score), s.mark == null ? "" : Number(s.mark)] : []),
+  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", s.attempt || 1, s.answered, s.submitted_at ? rqWhen(s.submitted_at) : "",
+    ...(graded ? [s.score == null ? "" : Number(s.score), s.mark == null ? "" : Number(s.mark),
+                  (s.attempts || []).filter((t) => t.mark != null).map((t) => Number(t.mark).toFixed(2)).join(" ; ")] : []),
     ...qs.map((qq) => rqAnswerText(qq, s.choices[qq.id]))]);
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
   ws["!cols"] = head.map((h) => ({ wch: Math.max(8, Math.min(24, h.length + 2)) }));
