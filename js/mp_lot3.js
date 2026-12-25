@@ -1,4 +1,5 @@
 (window.CP_FILES = window.CP_FILES || {})["mp_lot3.js"] = "33.5"; // file version, checked by the page
+// v37.1: questions_hidden (teacher moved the 7 questions to a separate timed quiz) hides the Questions block.
 // v33.6 (lot 3): the end of the mini-project on the student page (loaded after miniproject.js, which it does not change).
 // - « Demo video »: the student gives the link of his video (Google Drive or YouTube); ClassPulse checks that it is public;
 // - « Graded test » (when the teacher has set its window): 2 attempts of checks 1-13 (each check counts its best result),
@@ -96,7 +97,7 @@ function l3TestCard() {
   const when = `from ${esc(mpTime(L3.test_start))} to ${esc(mpTime(L3.test_end))}`;
   if (now < start) {
     return `<div class="card s-card"><h2>📝 Graded test</h2><p>The graded test is open ${when}. You will have 2 attempts: each check counts its best result.
-      You will also answer 7 questions computed from your own settings.</p>${l3RebootBlock(false)}</div>`;
+      ${L3.questions_hidden ? "" : "You will also answer 7 questions computed from your own settings."}</p>${l3RebootBlock(false)}</div>`;
   }
   const tests = L3.tests || [];
   const run = tests.filter((r) => r.status === "running")[0];
@@ -108,8 +109,8 @@ function l3TestCard() {
     ${open ? (run ? `<p class="mp-run">Attempt running (about 2 minutes)…</p>`
       : L3.test_left > 0 ? `<button id="l3Test" class="s-big">Start attempt ${3 - L3.test_left} of 2</button>` : `<p class="mp-note">You have used your 2 attempts.</p>`) : ""}
     ${open ? l3RebootBlock(true) : ""}
-    <h3 style="margin:12px 0 4px">Questions</h3>
-    <p class="mp-note">Computed from your own settings. A comma or a point for decimals. ${open ? "You can change your answers until the end of the test." : ""}</p>
+    ${L3.questions_hidden ? "" : `<h3 style="margin:12px 0 4px">Questions</h3>
+    <p class="mp-note">Computed from your own settings. A comma or a point for decimals. ${open ? "You can change your answers until the end of the test." : ""}</p>`}
     ${q.map((x) => `<label class="small-t" style="display:block;margin-top:8px"><strong>${x.id}.</strong> ${esc(x.text)}
       <span style="display:flex;gap:6px;align-items:center"><input data-l3q="${x.id}" inputmode="decimal" autocomplete="off" style="max-width:180px"
         value="${esc(a[x.id] || "")}" ${open ? "" : "disabled"}> <span class="muted">${esc(x.unit)}</span></span></label>`).join("")}
