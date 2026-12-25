@@ -14,6 +14,9 @@
 // v38.1: trap answers. A numeric question may carry a trap value (num_spec.trap): the wrong value a student gets when
 // he uses the hidden line of the context page (copied into an AI assistant). The results show ⚠ and a count per student,
 // for the teacher only. It never changes the mark: the teacher decides (oral, interview).
+// v39: « Show the right answers to the students »: never / after the quiz closes / after the student's last attempt /
+// after each attempt. And an « Answer key » page (an .html file) per quiz or per version, that the students open once the
+// answers are shown. Nothing is shown while an attempt is still running.
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -31,7 +34,20 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   VERSIONS_NOT_SAME_POINTS: "The versions must have the same total of points.",
   VERSIONS_NOT_SAME_KIND: "The versions must all be graded, or all be surveys.",
   BAD_TIME_LIMIT: "The time per attempt must be a whole number of minutes, from 1 to 300 (or empty: no time limit).",
+  BAD_REVEAL: "Choose when the right answers are shown.",
+  ANSWER_KEY_TOO_BIG: "The answer key page is too big (600 KB at most): remove the pictures, or make them smaller.",
 });
+const RQ_REVEAL = [
+  ["never", "Never"],
+  ["after_close", "After the quiz closes"],
+  ["after_last", "After the student's last attempt"],
+  ["after_each", "After each attempt"],
+];
+const rqRevealText = (m) => ({ after_close: "answers shown after closing", after_last: "answers shown after the last attempt", after_each: "answers shown after each attempt" })[m] || "";
+const rqRevealSelect = (id, cur) => `<select id="${id}">${RQ_REVEAL.map(([v, t]) => `<option value="${v}" ${v === (cur || "never") ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+const RQ_REVEAL_HELP = `Right answers: each question then shows the student's answer, the right answer and the points (the points only if the mark is shown).
+  Nothing is shown while an attempt is still running. « After each attempt » with several attempts: the student sees the answers before the next attempt.
+  « After the student's last attempt »: careful, he may pass them to students who have not finished yet; versions and shuffled options make this harder.`;
 if (typeof ERROR_MESSAGES !== "undefined") {
   ERROR_MESSAGES.TEMPLATE_NOT_FOUND = ERROR_MESSAGES.TEMPLATE_NOT_FOUND || "Prepared quiz not found.";
   ERROR_MESSAGES.REMOTE_NO_DRAW = ERROR_MESSAGES.REMOTE_NO_DRAW || "A prepared quiz with drawn questions cannot be sent as a remote quiz.";
@@ -99,15 +115,15 @@ async function rqPickerFill(prefix) {
 }
 
 // Read the context page chosen by the teacher (an .html file, shown to the students without its scripts).
-function rqReadContext(input) {
+function rqReadContext(input, kind) {
   return new Promise((resolve, reject) => {
-    const f = input.files && input.files[0];
+    const f = input && input.files && input.files[0];
     if (!f) { resolve(null); return; }
-    if (!/\.html?$/i.test(f.name)) { reject(new Error("Choose an .html file for the context page.")); return; }
+    if (!/\.html?$/i.test(f.name)) { reject(new Error(`Choose an .html file for the ${kind || "context"} page.`)); return; }
     const rd = new FileReader();
     rd.onload = () => {
       const html = String(rd.result || "");
-      if (html.length > RQ_CONTEXT_MAX) reject(new Error(ERROR_MESSAGES.CONTEXT_TOO_BIG)); else resolve(html);
+      if (html.length > RQ_CONTEXT_MAX) reject(new Error(ERROR_MESSAGES[kind ? "ANSWER_KEY_TOO_BIG" : "CONTEXT_TOO_BIG"])); else resolve(html);
     };
     rd.onerror = () => reject(new Error("Unreadable file."));
     rd.readAsText(f);
@@ -166,6 +182,11 @@ function rqRender() {
         <label>Time per attempt (minutes) <input type="number" id="rqTime" min="1" max="300" step="1" placeholder="none" inputmode="numeric"></label>
         <label><span id="rqCtxLbl">Context page (optional)</span> <input type="file" id="rqCtxFile" accept=".html,.htm,text/html"></label>
       </div>
+      <div class="form-grid rq-form">
+        <label>Show the right answers to the students ${rqRevealSelect("rqReveal", "never")}</label>
+        <label><span id="rqKeyLbl">Answer key page (optional)</span> <input type="file" id="rqKeyFile" accept=".html,.htm,text/html"></label>
+      </div>
+      <p class="muted small-t">${RQ_REVEAL_HELP} Answer key page: an .html file (the corrected exam), opened with an « Answer key » button once the answers are shown.</p>
       <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.
         Time per attempt: empty = no clock. With a time, the student presses « Start », the questions appear and the clock runs; he may submit before the end; at the end his saved answers are handed in. Each new attempt gets the full time again.</p>
       <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqVersOn"> Several versions: each student gets one at random, another one on a new attempt</label></div>
@@ -173,11 +194,12 @@ function rqRender() {
         <p class="muted small-t">Version A is the prepared quiz chosen above. Add 1 to 3 more: same number of questions and same points. The draw is balanced: each version is given about as often.</p>
         ${RQ_LABELS.slice(1).map((l) => `<div class="form-grid rq-form">
           <label>Version ${l} <select id="rqVer${l}"><option value="">— none —</option>${tplOptions}</select></label>
-          <label>Context page of version ${l} <input type="file" id="rqVerCtx${l}" accept=".html,.htm,text/html"></label></div>`).join("")}
+          <label>Context page of version ${l} <input type="file" id="rqVerCtx${l}" accept=".html,.htm,text/html"></label>
+          <label>Answer key page of version ${l} <input type="file" id="rqVerKey${l}" accept=".html,.htm,text/html"></label></div>`).join("")}
       </div>
       <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqNotify" checked> Notify the phones (students who turned the notifications on)</label>
       <label class="tick"><input type="checkbox" id="rqShowMark"> Graded quiz: show the mark to the student once the quiz is closed</label>
-      <label class="tick"><input type="checkbox" id="rqMarkAfter"> Graded quiz: show the mark right after each submission (the right answers stay hidden)</label></div>
+      <label class="tick"><input type="checkbox" id="rqMarkAfter"> Graded quiz: show the mark right after each submission</label></div>
       <div class="row-actions"><button id="rqCreate" class="btn">Send the quiz</button></div>`
       : `<p class="muted">No prepared quiz yet: prepare one first (Quizzes › Prepared quizzes), then come back.</p>`}
     </div>
@@ -186,7 +208,7 @@ function rqRender() {
       ${(d.quizzes || []).length ? `<div class="mp-scroll"><table class="mp-table rq-table"><thead><tr><th>Quiz</th><th>Who</th><th>Deadline</th><th>Status</th><th>Started</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${d.quizzes.map((q) => `<tr>
           <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
-          <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""}</div></td>
+          <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""}${rqRevealText(q.reveal_mode) ? " · " + esc(rqRevealText(q.reveal_mode)) : ""}</div></td>
           <td class="small-t">${esc(rqWhen(q.closed_at || q.closes_at))}</td>
           <td>${q.open ? `<span class="chip green">open</span>` : `<span class="chip">closed</span>`}</td>
           <td>${q.started} / ${q.eligible}</td>
@@ -210,6 +232,7 @@ function rqRender() {
       const on = $("rqVersOn").checked;
       $("rqVersBox").classList.toggle("hidden", !on);
       $("rqCtxLbl").textContent = on ? "Context page of version A" : "Context page (optional)";
+      $("rqKeyLbl").textContent = on ? "Answer key page of version A" : "Answer key page (optional)";
     };
   }
   box.querySelectorAll("[data-rqres]").forEach((b) => b.onclick = () => rqOpenResults(b.dataset.rqres));
@@ -224,15 +247,16 @@ async function rqCreate() {
   if (!until) { toast("Choose the deadline.", "error"); return; }
   const pick = $("rqGroup").value === "__pick";
   if (pick && !RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
-  let html;
-  try { html = await rqReadContext($("rqCtxFile")); } catch (e) { toast(e.message, "error"); return; }
-  const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked };
+  let html, key;
+  try { html = await rqReadContext($("rqCtxFile")); key = await rqReadContext($("rqKeyFile"), "answer key"); } catch (e) { toast(e.message, "error"); return; }
+  const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked,
+    reveal_answers: $("rqReveal").value };
   try { const tl = rqTimeValue("rqTime"); if (tl) opts.time_limit_min = tl; } catch (e) { toast(e.message, "error"); return; }
   if (pick) opts.students = [...RQ.picked];
   if ($("rqVersOn").checked) {
     // Versions: A = the prepared quiz above, then B, C, D in the order chosen (empty ones skipped).
-    const tids = [tpl], files = [$("rqCtxFile")];
-    RQ_LABELS.slice(1).forEach((l) => { if ($("rqVer" + l).value) { tids.push($("rqVer" + l).value); files.push($("rqVerCtx" + l)); } });
+    const tids = [tpl], files = [$("rqCtxFile")], keyFiles = [$("rqKeyFile")];
+    RQ_LABELS.slice(1).forEach((l) => { if ($("rqVer" + l).value) { tids.push($("rqVer" + l).value); files.push($("rqVerCtx" + l)); keyFiles.push($("rqVerKey" + l)); } });
     if (tids.length < 2) { toast("Choose at least version B, or untick « Several versions ».", "error"); return; }
     if (new Set(tids).size !== tids.length) { toast(ERROR_MESSAGES.BAD_VERSIONS, "error"); return; }
     opts.versions = tids;
@@ -241,7 +265,15 @@ async function rqCreate() {
       for (let i = 0; i < files.length; i++) { const h = i === 0 ? html : await rqReadContext(files[i]); if (h) opts.version_contexts[RQ_LABELS[i]] = h; }
     } catch (e) { toast(e.message, "error"); return; }
     if (!Object.keys(opts.version_contexts).length) delete opts.version_contexts;
-  } else if (html) opts.context_html = html;
+    opts.version_answer_keys = {};
+    try {
+      for (let i = 0; i < keyFiles.length; i++) { const h = i === 0 ? key : await rqReadContext(keyFiles[i], "answer key"); if (h) opts.version_answer_keys[RQ_LABELS[i]] = h; }
+    } catch (e) { toast(e.message, "error"); return; }
+    if (!Object.keys(opts.version_answer_keys).length) delete opts.version_answer_keys;
+  } else {
+    if (html) opts.context_html = html;
+    if (key) opts.answer_key_html = key;
+  }
   const btn = $("rqCreate"); btn.disabled = true;
   try {
     await rpc("t_rq_create_v36", { p_class: classId, p_template: tpl, p_closes_at: new Date(until).toISOString(),
@@ -399,14 +431,20 @@ function rqSettingsHtml(q) {
       <label>Who <select id="rqSetWho"><option value="all" ${q.student_ids ? "" : "selected"}>${esc(rqGroup(q.group))}</option><option value="pick" ${q.student_ids ? "selected" : ""}>Chosen students…</option></select></label>
     </div>
     <div id="rqSetPickBox" class="${q.student_ids ? "" : "hidden"}">${rqPickerHtml("rqSet")}</div>
-    ${q.graded ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetAfter" ${q.mark_after_submit ? "checked" : ""}> Show the mark right after each submission</label></div>` : ""}
+    ${q.graded ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetAfter" ${q.mark_after_submit ? "checked" : ""}> Show the mark right after each submission</label></div>
+      <div class="form-grid rq-form"><label>Show the right answers to the students ${rqRevealSelect("rqSetReveal", q.reveal_mode)}</label></div>
+      <p class="muted small-t">${RQ_REVEAL_HELP}</p>` : ""}
     <p class="small-t">Context page: ${q.has_context ? `<strong>yes</strong> (${Math.ceil(q.context_size / 1024)} KB) <button class="btn sec sm" id="rqSetCtxSee">See it</button> <button class="btn sec sm" id="rqSetCtxDel">Remove</button>` : "none"}
       · <label style="display:inline">${q.has_context ? "Replace" : "Add"}: <input type="file" id="rqSetCtxFile" accept=".html,.htm,text/html" style="width:auto"></label></p>
-    ${q.versions && q.versions.length ? `<p class="small-t" style="margin-bottom:4px"><strong>Versions</strong> <span class="muted">(fixed once a student has started; a version without its own context page uses the context page above)</span></p>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Version</th><th>Prepared quiz</th><th>Given</th><th>Context page</th></tr></thead><tbody>
+    <p class="small-t">Answer key page: ${q.has_answer_key ? `<strong>yes</strong> (${Math.ceil(q.answer_key_size / 1024)} KB) <button class="btn sec sm" id="rqSetKeySee">See it</button> <button class="btn sec sm" id="rqSetKeyDel">Remove</button>` : "none"}
+      · <label style="display:inline">${q.has_answer_key ? "Replace" : "Add"}: <input type="file" id="rqSetKeyFile" accept=".html,.htm,text/html" style="width:auto"></label></p>
+    ${q.versions && q.versions.length ? `<p class="small-t" style="margin-bottom:4px"><strong>Versions</strong> <span class="muted">(fixed once a student has started; a version without its own context page or answer key page uses the one above)</span></p>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Version</th><th>Prepared quiz</th><th>Given</th><th>Context page</th><th>Answer key page</th></tr></thead><tbody>
       ${q.versions.map((v) => `<tr><td><strong>${esc(v.label)}</strong></td><td class="small-t">${esc(v.title)} · ${v.count} q</td><td>${v.given}</td>
         <td class="small-t">${v.has_context ? `${Math.ceil(v.context_size / 1024)} KB <button class="btn sec sm" data-rqvsee="${v.label}">See it</button> <button class="btn sec sm" data-rqvdel="${v.label}">Remove</button>` : "none"}
-          · ${v.has_context ? "Replace" : "Add"}: <input type="file" data-rqvfile="${v.label}" accept=".html,.htm,text/html" style="width:auto"></td></tr>`).join("")}
+          · ${v.has_context ? "Replace" : "Add"}: <input type="file" data-rqvfile="${v.label}" accept=".html,.htm,text/html" style="width:auto"></td>
+        <td class="small-t">${v.has_answer_key ? `${Math.ceil(v.answer_key_size / 1024)} KB <button class="btn sec sm" data-rqvksee="${v.label}">See it</button> <button class="btn sec sm" data-rqvkdel="${v.label}">Remove</button>` : "none"}
+          · ${v.has_answer_key ? "Replace" : "Add"}: <input type="file" data-rqvkfile="${v.label}" accept=".html,.htm,text/html" style="width:auto"></td></tr>`).join("")}
       </tbody></table></div>` : ""}
     <div class="row-actions"><button class="btn" id="rqSetSave">Save the settings</button></div></div>`;
 }
@@ -426,6 +464,20 @@ function rqSettingsWire(q) {
     if (!confirm("Remove the context page of this quiz?")) return;
     try { await rpc("t_rq_set", { p_id: q.id, p_opts: { context_html: null } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
   };
+  if ($("rqSetKeySee")) $("rqSetKeySee").onclick = async () => {
+    try { const c = await rpc("t_rq_answer_key", { p_id: q.id, p_label: null }); rqShowContext(c.title, c.html); } catch (e) { toast(e.message, "error"); }
+  };
+  if ($("rqSetKeyDel")) $("rqSetKeyDel").onclick = async () => {
+    if (!confirm("Remove the answer key page of this quiz?")) return;
+    try { await rpc("t_rq_set", { p_id: q.id, p_opts: { answer_key_html: null } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
+  };
+  document.querySelectorAll("[data-rqvksee]").forEach((b) => b.onclick = async () => {
+    try { const c = await rpc("t_rq_answer_key", { p_id: q.id, p_label: b.dataset.rqvksee }); rqShowContext(c.title, c.html); } catch (e) { toast(e.message, "error"); }
+  });
+  document.querySelectorAll("[data-rqvkdel]").forEach((b) => b.onclick = async () => {
+    if (!confirm(`Remove the answer key page of version ${b.dataset.rqvkdel}?`)) return;
+    try { await rpc("t_rq_set", { p_id: q.id, p_opts: { version_answer_keys: { [b.dataset.rqvkdel]: null } } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
+  });
   document.querySelectorAll("[data-rqvsee]").forEach((b) => b.onclick = async () => {
     try { const c = await rpc("t_rq_context_v", { p_id: q.id, p_label: b.dataset.rqvsee }); rqShowContext(c.title, c.html); } catch (e) { toast(e.message, "error"); }
   });
@@ -438,6 +490,7 @@ function rqSettingsWire(q) {
     try { opts.time_limit_min = rqTimeValue("rqSetTime"); } catch (e) { toast(e.message, "error"); return; }
     if (opts.time_limit_min !== (q.time_limit_min || null) && q.started && !confirm("Students have already started. The new time counts from their own start. Change it?")) return;
     if ($("rqSetAfter")) opts.mark_after_submit = $("rqSetAfter").checked;
+    if ($("rqSetReveal")) opts.reveal_answers = $("rqSetReveal").value;
     if ($("rqSetWho").value === "pick") {
       if (!RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
       opts.students = [...RQ.picked];
@@ -448,6 +501,10 @@ function rqSettingsWire(q) {
       const vc = {};
       for (const inp of document.querySelectorAll("[data-rqvfile]")) { const h = await rqReadContext(inp); if (h) vc[inp.dataset.rqvfile] = h; }
       if (Object.keys(vc).length) opts.version_contexts = vc;
+      const key = await rqReadContext($("rqSetKeyFile"), "answer key"); if (key) opts.answer_key_html = key;
+      const vk = {};
+      for (const inp of document.querySelectorAll("[data-rqvkfile]")) { const h = await rqReadContext(inp, "answer key"); if (h) vk[inp.dataset.rqvkfile] = h; }
+      if (Object.keys(vk).length) opts.version_answer_keys = vk;
     } catch (e) { toast(e.message, "error"); return; }
     const b = $("rqSetSave"); b.disabled = true;
     try { await rpc("t_rq_set", { p_id: q.id, p_opts: opts }); toast("Saved.", "ok"); await rqOpenResults(q.id); }

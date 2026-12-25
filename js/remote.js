@@ -9,6 +9,9 @@
 // teacher (statement, schema, data; no script runs in it), the mark right after each submission if the teacher chose it.
 // v38: a time per attempt (e.g. 90 minutes). A « Start » page comes first, questions and context stay hidden until Start;
 // the clock shows the time left; the student may submit before the end; at the end the answers saved are handed in.
+// v39: the right answers, when the teacher chose to show them (after the quiz closes, after the last attempt, or after
+// each attempt): each question shows the student's answer, the right answer and the points; « Answer key » buttons open
+// the answer key page of each version the student had (no script runs in it).
 
 const rqParams = new URLSearchParams(location.search);
 const rqId = rqParams.get("q");
@@ -16,6 +19,12 @@ let rqToken = null, rqData = null, rqClockGap = 0, rqTimer = null;
 const rqDrafts = {}, rqSaving = {}, rqWait = {};
 const RQ_LETTERS = "ABCDEFGH";
 let rqCtxHtml = null;
+const rqKeyHtml = {};
+const RQ_REVEAL_WHEN = {
+  after_close: "The right answers will be shown here once the quiz is closed.",
+  after_last: "The right answers will be shown here after your last attempt.",
+  after_each: "The right answers will be shown here once this attempt is submitted.",
+};
 
 if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   NO_ATTEMPT_LEFT: "You have used all your attempts.",
@@ -23,6 +32,8 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   REMOTE_QUIZ_NOT_FOUND: "This quiz is not for you, or it was deleted.",
   NOT_STARTED: "Press « Start » first.",
   TIME_UP: "The time is up: this answer was not saved.",
+  ANSWERS_HIDDEN: "The answers are not shown yet.",
+  NO_ANSWER_KEY: "No answer key page for this version.",
 });
 const rqTime = (t) => new Date(t).toLocaleString([], { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
@@ -125,6 +136,11 @@ function rqRender() {
       <br><span class="muted">Ends at ${esc(new Date(d.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}. Each answer is saved at once. You may press <strong>Submit</strong> before the end; at the end, the answers saved are handed in by themselves.</span></p></div>`;
   else head = `<div class="card"><p>Answer at your pace: each answer is saved at once, you can come back later. Then press <strong>Submit</strong>.
       <br><span class="muted">Deadline: ${esc(rqTime(d.closes_at))} · <span id="rqLeft">${esc(rqLeftText(rqLeft()))}</span>. At the deadline, the answers saved count even if not submitted.</span></p></div>`;
+  const keys = d.answers_shown ? (d.answer_keys || []) : [];
+  const reveal = d.answers_shown
+    ? `<div class="card" id="rqRevealNote"><p><strong>✓ The right answers are shown below</strong> under each question.</p>
+        ${keys.length ? `<div class="row-actions">${keys.map((k) => `<button class="sec" data-rqkey="${esc(k.label || "")}" style="width:auto">📘 Answer key${k.label && (keys.length > 1 || d.version !== k.label) ? " · version " + esc(k.label) : ""}</button>`).join(" ")}</div>` : ""}</div>`
+    : (d.submitted_at || !d.open) && RQ_REVEAL_WHEN[d.reveal_mode] && !d.needs_start ? `<p class="muted small-t" id="rqRevealNote">${RQ_REVEAL_WHEN[d.reveal_mode]}</p>` : "";
   const items = (d.items || []).map((it) => {
     const mine = rqDrafts[it.index];
     let body;
@@ -134,22 +150,24 @@ function rqRender() {
     } else {
       const kind = it.survey ? "Your opinion, not graded" : it.multiple === false ? "Only one correct answer" : it.multiple ? "Several correct answers: tick all" : "One or more answers may be correct";
       body = `<div class="answer-kind ${it.survey || it.multiple === false ? "single" : "multi"}" style="display:inline-block;margin-bottom:4px">${kind}</div>` +
-        (it.options || []).map((o, k) => `<button class="rq-opt-btn ${(mine || []).includes(k) ? "on" : ""}" data-rqi="${it.index}" data-rqk="${k}" ${edit ? "" : "disabled"}>
-          <strong>${RQ_LETTERS[k]}.</strong> ${esc(o)}</button>`).join("");
+        (it.options || []).map((o, k) => `<button class="rq-opt-btn ${(mine || []).includes(k) ? "on" : ""}" data-rqi="${it.index}" data-rqk="${k}" ${edit ? "" : "disabled"}${rqOptStyle(it, k, mine)}>
+          <strong>${RQ_LETTERS[k]}.</strong> ${esc(o)}${rqOptTag(it, k, mine)}</button>`).join("");
     }
+    if (it.result) body += rqResultHtml(it);
     const ok = it.qtype === "number" ? mine != null && mine !== "" : (mine || []).length;
     return `<div class="rq-item ${ok ? "done" : ""}" id="rqItem${it.index}"><div class="rq-qt">${it.index + 1}. ${esc(it.text)}</div>${body}
-      <div class="rq-saved" id="rqSaved${it.index}">${ok ? "✓ saved" : ""}</div></div>`;
+      <div class="rq-saved" id="rqSaved${it.index}">${ok && !it.result ? "✓ saved" : ""}</div></div>`;
   }).join("");
   const past = (d.attempts || []).length ? `<div class="card small-t">Earlier attempts: ${d.attempts.map((t) => `n° ${t.n}${t.version ? " (version " + esc(t.version) + ")" : ""}${t.mark != null ? " → " + Number(t.mark).toFixed(2) + " / " + Number(d.total_points) : ""}`).join(" · ")}</div>` : "";
   $("view").innerHTML = `<div class="card"><strong style="font-size:18px">${esc(d.title)}</strong><div class="muted">${esc(d.class || "")} · ${esc(d.student.last_name)} ${esc(d.student.first_name)}${d.version ? ` · version ${esc(d.version)}` : ""}${d.max_attempts > 1 ? ` · attempt ${d.attempt} / ${d.max_attempts}` : ""}</div></div>
     ${d.has_context ? `<button id="rqCtxBtn" class="rq-ctx-btn" style="position:fixed;top:10px;right:10px;z-index:50;width:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)">📄 Context</button>` : ""}
-    ${head}${past}${items}
+    ${head}${reveal}${past}${items}
     ${edit ? `<div class="rq-bottom"><button id="rqSubmit" style="width:100%">Submit (${done} / ${n} answered)</button></div>` : ""}
     <p><a href="index.html">⌂ Home</a></p>`;
   if ($("rqCtxBtn")) $("rqCtxBtn").onclick = rqContext;
   if ($("rqRetry")) $("rqRetry").onclick = rqRetry;
   if ($("rqBegin")) $("rqBegin").onclick = rqBegin;
+  document.querySelectorAll("[data-rqkey]").forEach((b) => b.onclick = () => rqAnswerKey(b.dataset.rqkey));
   if (!edit) return;
   document.querySelectorAll("[data-rqk]").forEach((b) => b.onclick = () => rqTap(Number(b.dataset.rqi), Number(b.dataset.rqk)));
   document.querySelectorAll("[data-rqnum]").forEach((b) => b.onclick = () => rqSaveNumber(Number(b.dataset.rqnum)));
@@ -236,6 +254,62 @@ async function rqContext() {
   // v38 fix: after a new attempt (another version) the window already exists: put the new page in it.
   const doc = rqCtxHtml || "<p>No context page.</p>";
   if ($("rqCtxFrame").srcdoc !== doc) $("rqCtxFrame").srcdoc = doc;
+  ov.style.display = "flex";
+}
+
+// v39: the right answers under each question, once the teacher's choice allows it.
+function rqOptStyle(it, k, mine) {
+  if (!it.correct) return "";
+  const right = it.correct.includes(k), picked = (mine || []).includes(k);
+  if (right) return ` style="border:2px solid #2E7D4F;background:${picked ? "#DCEFE3" : "#F1F8F3"}"`;
+  if (picked) return ` style="border:2px solid #B83227;background:#FBE9E7"`;
+  return "";
+}
+function rqOptTag(it, k, mine) {
+  if (!it.correct) return "";
+  const right = it.correct.includes(k), picked = (mine || []).includes(k);
+  if (right && picked) return ` <span style="color:#2E7D4F;font-weight:600">✓ your answer, right</span>`;
+  if (right) return ` <span style="color:#2E7D4F;font-weight:600">✓ right answer</span>`;
+  if (picked) return ` <span style="color:#B83227;font-weight:600">✗ your answer, wrong</span>`;
+  return "";
+}
+function rqNumberText(n, unit) {
+  if (!n) return "";
+  const u = unit ? " " + unit : "";
+  if (n.min != null && n.max != null) return `between ${n.min} and ${n.max}${u}`;
+  if (n.value == null) return "";
+  return `${n.value}${u}${n.tolerance ? ` (± ${n.tolerance} %)` : ""}`;
+}
+function rqResultHtml(it) {
+  const label = { right: "✓ Right", partial: "◐ Partly right", wrong: "✗ Wrong", empty: "— Not answered" }[it.result] || "";
+  const color = it.result === "right" ? "#2E7D4F" : it.result === "partial" ? "#9A6A00" : "#B83227";
+  const pts = it.worth != null ? ` · ${Number(it.earned).toFixed(2)} / ${Number(it.worth).toFixed(2)}` : "";
+  const num = it.qtype === "number" ? `<div>Right answer: <strong>${esc(rqNumberText(it.right_number, it.unit))}</strong></div>` : "";
+  return `<div class="rq-result" style="margin-top:6px;padding:6px 10px;border-radius:8px;background:#F5F7FA;font-size:14px">
+    <strong style="color:${color}">${label}</strong>${pts}${num}</div>`;
+}
+
+// v39: the answer key page of one version (or of the quiz), in a window above the questions (no script runs in it).
+async function rqAnswerKey(label) {
+  if (!(label in rqKeyHtml)) {
+    try { rqKeyHtml[label] = await rpc("s_rq_answer_key", { p_device: rqToken, p_id: rqId, p_label: label || null }); }
+    catch (e) { toast(e.message, "error"); return; }
+  }
+  const k = rqKeyHtml[label];
+  let ov = $("rqKeyOverlay");
+  if (!ov) {
+    ov = document.createElement("div");
+    ov.id = "rqKeyOverlay";
+    ov.style.cssText = "position:fixed;inset:0;z-index:1000;background:rgba(11,37,69,.55);display:flex;flex-direction:column;padding:8px";
+    ov.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;background:#fff;border-radius:10px 10px 0 0;padding:6px 10px">
+        <strong id="rqKeyTitle">Answer key</strong><button id="rqKeyClose" style="width:auto">✕ Back</button></div>
+      <iframe id="rqKeyFrame" sandbox="" referrerpolicy="no-referrer" title="Answer key" style="flex:1;width:100%;border:0;background:#fff;border-radius:0 0 10px 10px"></iframe>`;
+    document.body.appendChild(ov);
+    $("rqKeyClose").onclick = () => { ov.style.display = "none"; };
+  }
+  $("rqKeyTitle").textContent = k.title || "Answer key";
+  const doc = k.html || "<p>No answer key page.</p>";
+  if ($("rqKeyFrame").srcdoc !== doc) $("rqKeyFrame").srcdoc = doc;
   ov.style.display = "flex";
 }
 
