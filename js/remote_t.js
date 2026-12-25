@@ -11,6 +11,9 @@
 // attempt. Each version may have its own context page. Results: version per student, question counts per version.
 // v38: a time per attempt (1 to 300 minutes, or none). The student presses « Start », the clock runs, he may submit
 // before the end, and at the end the answers saved are handed in. Results: start time and time taken.
+// v38.1: trap answers. A numeric question may carry a trap value (num_spec.trap): the wrong value a student gets when
+// he uses the hidden line of the context page (copied into an AI assistant). The results show ⚠ and a count per student,
+// for the teacher only. It never changes the mark: the teacher decides (oral, interview).
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -283,12 +286,26 @@ function rqAnswerText(qq, c) {
   return (c.c || []).map((i) => LETTERS[i] || "?").join("");
 }
 
+function rqIsTrap(qq, c) {
+  if (!qq || qq.qtype !== "number" || qq.trap == null || !c || c.n == null) return false;
+  const t = Number(qq.trap), tol = Math.max(Number(qq.tolerance || 0), 0) / 100;
+  return Math.abs(Number(c.n) - t) <= Math.max(tol * Math.abs(t), 1e-9);
+}
+
+function rqTrapCount(s, qs) { return qs.filter((qq) => rqIsTrap(qq, (s.choices || {})[qq.id])).length; }
+
+function rqHasTrap(r) {
+  return [...(r.questions || []), ...(r.versions || []).flatMap((v) => v.questions || [])].some((qq) => qq.trap != null);
+}
+
 function rqRenderResults() {
   const box = $("rqBox");
   const r = RQ.res, q = r.quiz, sts = r.students || [];
   const vers = r.versions || [];
   if (!vers.some((v) => v.label === RQ.ver)) RQ.ver = vers.length ? vers[0].label : null;
   const qs = RQ.ver ? vers.find((v) => v.label === RQ.ver).questions || [] : r.questions || [];
+  const qsOf = (s) => (vers.find((v) => v.label === s.version) || {}).questions || r.questions || [];
+  const trapOn = rqHasTrap(r);
   const verPick = vers.length ? `<div class="row-actions" style="margin:0 0 8px">Version: ${vers.map((v) =>
       `<button class="btn ${v.label === RQ.ver ? "" : "sec"} sm" data-rqver="${v.label}" title="${esc(v.title)}">${v.label} · ${sts.filter((s) => s.version === v.label).length} student(s)</button>`).join(" ")}</div>
     <p class="muted small-t" style="margin-top:0">${esc(vers.find((v) => v.label === RQ.ver).title)}: the counts below are the current attempts that got this version.</p>` : "";
@@ -305,7 +322,8 @@ function rqRenderResults() {
     } else {
       const vals = sts.map((s) => s.choices[qq.id]).filter((c) => c && c.n != null);
       const ok = vals.filter((c) => Number(c.s) > 0).length;
-      body = `<p class="small-t muted">Number${qq.unit ? " (" + esc(qq.unit) + ")" : ""}: ${vals.length} answers${qq.survey ? "" : `, ${ok} right`}.</p>`;
+      const nTrap = vals.filter((c) => rqIsTrap(qq, c)).length;
+      body = `<p class="small-t muted">Number${qq.unit ? " (" + esc(qq.unit) + ")" : ""}: ${vals.length} answers${qq.survey ? "" : `, ${ok} right`}${qq.trap != null ? `, <span class="chip ${nTrap ? "red" : ""}">⚠ ${nTrap} trap answer(s)</span> <span class="muted">(trap value ${esc(String(qq.trap))})</span>` : ""}.</p>`;
     }
     return `<div class="rq-q"><div><strong>${i + 1}.</strong> ${esc(qq.text)} <span class="muted small-t">${qq.answers} answers${qq.survey ? " · survey" : ""}</span></div>${body}</div>`;
   }).join("");
@@ -330,7 +348,7 @@ function rqRenderResults() {
     ${rqSettingsHtml(q)}
     <div class="card"><h3 style="margin-top:0">Questions</h3>${verPick}${qHtml}</div>
     <div class="card"><h3 style="margin-top:0">Students</h3>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${vers.length ? "<th>Version</th>" : ""}${multi ? "<th>Attempt</th>" : ""}<th>Answered</th>${q.time_limit_min ? "<th>Started</th><th>Time taken</th>" : ""}<th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${vers.length ? "<th>Version</th>" : ""}${multi ? "<th>Attempt</th>" : ""}<th>Answered</th>${q.time_limit_min ? "<th>Started</th><th>Time taken</th>" : ""}<th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}${trapOn ? `<th title="Answers equal to a trap value">⚠ Trap</th>` : ""}<th></th></tr></thead><tbody>
       ${sts.map((s) => `<tr><td><strong>${esc(s.last_name)}</strong> ${esc(s.first_name)}<div class="muted small-t">${esc(s.matricule)}</div></td>
         <td class="small-t">${esc([s.td, s.tp].filter(Boolean).join(" · "))}</td>
         ${vers.length ? `<td><strong>${esc(s.version || "—")}</strong></td>` : ""}
@@ -339,9 +357,10 @@ function rqRenderResults() {
         ${q.time_limit_min ? `<td class="small-t">${s.began_at ? esc(rqWhen(s.began_at)) : "—"}</td><td class="small-t">${s.began_at ? (s.submitted_at ? esc(rqTaken(s.began_at, s.submitted_at)) : `<span class="chip green">running</span>`) : "—"}</td>` : ""}
         <td class="small-t">${s.submitted_at ? esc(rqWhen(s.submitted_at)) : s.answered ? `<span class="muted">not submitted</span>` : "—"}</td>
         ${graded ? `<td>${s.mark == null ? "—" : `<strong>${Number(s.mark).toFixed(2)}</strong>`}${rqHistory(s)}</td>` : ""}
+        ${trapOn ? (() => { const n = rqTrapCount(s, qsOf(s)); return `<td>${n ? `<span class="chip red">⚠ ${n}</span>` : `<span class="muted">0</span>`}</td>`; })() : ""}
         <td>${s.submitted_at && q.open ? `<button class="btn sec sm" data-rqreopen="${s.id}" title="He may change his answers again${q.time_limit_min ? " (he presses Start again and gets the full time)" : ""}">Let him change</button>` : ""}</td></tr>`).join("")
-        || `<tr><td colspan="8" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
-      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${q.time_limit_min ? ` Timed: ${q.time_limit_min} min per attempt from the student's « Start »; at the end his saved answers are handed in by themselves.` : ""}${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}</p>
+        || `<tr><td colspan="9" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
+      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${q.time_limit_min ? ` Timed: ${q.time_limit_min} min per attempt from the student's « Start »; at the end his saved answers are handed in by themselves.` : ""}${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}${trapOn ? ` « ⚠ Trap » counts the answers equal to a trap value (the hidden line of the context page, seen by an AI assistant when the page is copied). A hint only, the mark is not changed: you decide, for example by an oral.` : ""}</p>
     </div>`;
   $("rqBack").onclick = () => { RQ.open = null; rqLoad(); };
   $("rqReload").onclick = () => rqOpenResults(q.id);
@@ -443,12 +462,14 @@ function rqExport() {
   // With versions, question n of a student is question n of his own version.
   const qsOf = (s) => (vers.find((v) => v.label === s.version) || {}).questions || qs;
   const graded = q.graded && Number(r.max) > 0;
+  const trapOn = rqHasTrap(r);
   const wb = XLSX.utils.book_new();
-  const head = ["Student number", "Last name", "First name", "TD", "TP", ...(vers.length ? ["Version"] : []), "Attempt", "Answered", ...(q.time_limit_min ? ["Started", "Time taken"] : []), "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
+  const head = ["Student number", "Last name", "First name", "TD", "TP", ...(vers.length ? ["Version"] : []), "Attempt", "Answered", ...(q.time_limit_min ? ["Started", "Time taken"] : []), "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []), ...(trapOn ? ["Trap answers"] : []),
     ...qs.map((qq, i) => `Q${i + 1}${qq.ref && !vers.length ? " " + qq.ref : ""}`)];
   const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", ...(vers.length ? [s.version || ""] : []), s.attempt || 1, s.answered, ...(q.time_limit_min ? [s.began_at ? rqWhen(s.began_at) : "", rqTaken(s.began_at, s.submitted_at)] : []), s.submitted_at ? rqWhen(s.submitted_at) : "",
     ...(graded ? [s.score == null ? "" : Number(s.score), s.mark == null ? "" : Number(s.mark),
                   (s.attempts || []).filter((t) => t.mark != null).map((t) => Number(t.mark).toFixed(2) + (t.version ? ` (${t.version})` : "")).join(" ; ")] : []),
+    ...(trapOn ? [rqTrapCount(s, qsOf(s))] : []),
     ...qsOf(s).map((qq) => rqAnswerText(qq, s.choices[qq.id]))]);
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
   ws["!cols"] = head.map((h) => ({ wch: Math.max(8, Math.min(24, h.length + 2)) }));
