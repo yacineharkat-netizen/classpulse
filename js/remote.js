@@ -7,6 +7,8 @@
 // v37: the version drawn for this attempt is shown under the title; a new attempt reloads the context page.
 // v36: online mock exam. Several attempts (« Start attempt 2 »), a « Context » button that opens the page of the
 // teacher (statement, schema, data; no script runs in it), the mark right after each submission if the teacher chose it.
+// v38: a time per attempt (e.g. 90 minutes). A « Start » page comes first, questions and context stay hidden until Start;
+// the clock shows the time left; the student may submit before the end; at the end the answers saved are handed in.
 
 const rqParams = new URLSearchParams(location.search);
 const rqId = rqParams.get("q");
@@ -19,6 +21,8 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   NO_ATTEMPT_LEFT: "You have used all your attempts.",
   NOT_SUBMITTED: "Submit this attempt first.",
   REMOTE_QUIZ_NOT_FOUND: "This quiz is not for you, or it was deleted.",
+  NOT_STARTED: "Press « Start » first.",
+  TIME_UP: "The time is up: this answer was not saved.",
 });
 const rqTime = (t) => new Date(t).toLocaleString([], { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
@@ -43,7 +47,7 @@ async function rqList() {
     try { (await rpc("s_rq_list", { p_device: t.token }) || []).forEach((q) => cards.push(q)); } catch (e) { /* next */ }
   }
   $("view").innerHTML = cards.length ? cards.map((q) => `<a class="card s-card mp-home rq-home" href="remote.html?q=${encodeURIComponent(q.id)}">
-      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : "closed"}${q.max_attempts > 1 ? ` · attempt ${q.attempt} / ${q.max_attempts}` : ""}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
+      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : "closed"}${q.time_limit_min ? ` · ⏱ ${q.time_limit_min} min` : ""}${q.max_attempts > 1 ? ` · attempt ${q.attempt} / ${q.max_attempts}` : ""}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
     : `<div class="card"><p class="muted">No remote quiz for you at the moment.</p><a href="index.html"><button>Home</button></a></div>`;
 }
 
@@ -52,7 +56,9 @@ async function rqRefresh() {
   rqShow();
 }
 
-function rqEditable() { return rqData.open && !rqData.submitted_at; }
+function rqTimed() { return !!rqData.time_limit_min; }
+function rqTimeUp() { return !!rqData.ends_at && rqLeft() <= 0; }
+function rqEditable() { return rqData.open && !rqData.submitted_at && !rqData.needs_start && !rqTimeUp(); }
 
 function rqShow() {
   rqClockGap = new Date(rqData.now).getTime() - Date.now();
@@ -62,16 +68,35 @@ function rqShow() {
   if (rqData.open) rqTimer = setInterval(rqCountdown, 1000);
 }
 
-function rqLeft() { return new Date(rqData.closes_at).getTime() - (Date.now() + rqClockGap); }
+function rqLeft() { return new Date(rqData.ends_at || rqData.closes_at).getTime() - (Date.now() + rqClockGap); }
 function rqLeftText(ms) {
   if (ms <= 0) return "closed";
   const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  if (rqData && rqData.ends_at) return `${h ? h + " h " : ""}${m % 60} min ${String(Math.floor(ms / 1000) % 60).padStart(2, "0")} s left`;
   return d ? `${d} d ${h} h left` : h ? `${h} h ${m % 60} min left` : `${m} min ${Math.floor(ms / 1000) % 60} s left`;
 }
 function rqCountdown() {
   const el = $("rqLeft"); const ms = rqLeft();
-  if (el) el.textContent = rqLeftText(ms);
-  if (ms <= 0) { clearInterval(rqTimer); setTimeout(rqRefresh, 1500); }
+  if (el) { el.textContent = rqLeftText(ms); el.style.color = rqData.ends_at && ms < 5 * 60000 ? "#B83227" : ""; }
+  if (ms <= 0) { clearInterval(rqTimer); if (rqData.ends_at && !rqData.submitted_at) rqTimeIsUp(); else setTimeout(rqRefresh, 1500); }
+}
+
+// v38: the time of the attempt is over. Lock the page, send the answers still waiting, hand in, then reload.
+async function rqTimeIsUp() {
+  document.querySelectorAll("#view button[data-rqk], #view input[id^=rqNum], #view button[data-rqnum], #rqSubmit").forEach((b) => b.disabled = true);
+  const pending = Object.keys(rqWait).map(Number);
+  for (const i of pending) { clearTimeout(rqWait[i]); delete rqWait[i]; await rqSaveChoice(i); }
+  try { await rpc("s_rq_submit", { p_device: rqToken, p_id: rqId }); } catch (e) { /* nothing saved, or closed: the server hands in by itself */ }
+  toast("The time is up: your answers were handed in.", "ok");
+  await rqRefresh();
+}
+
+// v38: the student presses « Start »: the clock of this attempt starts now.
+async function rqBegin() {
+  if (!confirm(`Start now? You will have ${rqData.time_limit_min} minutes. The clock cannot be stopped, even if you leave the page.`)) return;
+  const b = $("rqBegin"); b.disabled = true;
+  try { rqData = await rpc("s_rq_start", { p_device: rqToken, p_id: rqId }); rqCtxHtml = null; rqShow(); window.scrollTo(0, 0); }
+  catch (e) { toast(e.message, "error"); b.disabled = false; if (["QUIZ_CLOSED", "ALREADY_SUBMITTED", "NOT_STARTED", "TIME_UP"].includes(e.code)) rqRefresh(); }
 }
 
 function rqAnsweredCount() {
@@ -87,6 +112,17 @@ function rqRender() {
       ${d.attempt_mark != null ? `<p class="rq-mark">Mark of this attempt: <strong>${Number(d.attempt_mark).toFixed(2)} / ${Number(d.total_points)}</strong>${d.max_attempts > 1 ? `<br>Mark kept (${d.keep_mode === "last" ? "last attempt" : "best attempt"}): <strong>${Number(d.mark).toFixed(2)} / ${Number(d.total_points)}</strong>` : ""}</p>` : ""}
       ${d.can_retry ? `<button id="rqRetry" style="width:100%">Start attempt ${d.attempt + 1} (${d.max_attempts - d.attempt} left)</button>
         <p class="muted small-t">${d.keep_mode === "last" ? "Careful: the last attempt counts, even if it is worse." : "The best of your attempts counts."}</p>` : ""}</div>`;
+  else if (d.needs_start) {
+    const short = new Date(d.closes_at).getTime() - (Date.now() + rqClockGap) < d.time_limit_min * 60000;
+    head = `<div class="card"><p><strong>⏱ Timed test: ${d.time_limit_min} minutes${d.max_attempts > 1 ? " per attempt" : ""}.</strong></p>
+      <p>The questions appear when you press <strong>Start</strong>. The clock starts then and cannot be stopped, even if you leave the page.
+      You may submit before the end. At the end, the answers saved are handed in by themselves.</p>
+      <p class="muted">Deadline of the quiz: ${esc(rqTime(d.closes_at))}.${short ? " <strong>Careful: the quiz closes before the end of your time.</strong>" : ""}</p>
+      <button id="rqBegin" style="width:100%">Start (${d.time_limit_min} min)</button></div>`;
+  }
+  else if (d.ends_at && rqTimeUp()) head = `<div class="card"><p><strong>⏱ The time is up.</strong> Your answers saved are being handed in…</p></div>`;
+  else if (d.ends_at) head = `<div class="card" style="position:sticky;top:0;z-index:40"><p><strong style="font-size:18px">⏱ <span id="rqLeft">${esc(rqLeftText(rqLeft()))}</span></strong>
+      <br><span class="muted">Ends at ${esc(new Date(d.ends_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))}. Each answer is saved at once. You may press <strong>Submit</strong> before the end; at the end, the answers saved are handed in by themselves.</span></p></div>`;
   else head = `<div class="card"><p>Answer at your pace: each answer is saved at once, you can come back later. Then press <strong>Submit</strong>.
       <br><span class="muted">Deadline: ${esc(rqTime(d.closes_at))} · <span id="rqLeft">${esc(rqLeftText(rqLeft()))}</span>. At the deadline, the answers saved count even if not submitted.</span></p></div>`;
   const items = (d.items || []).map((it) => {
@@ -113,6 +149,7 @@ function rqRender() {
     <p><a href="index.html">⌂ Home</a></p>`;
   if ($("rqCtxBtn")) $("rqCtxBtn").onclick = rqContext;
   if ($("rqRetry")) $("rqRetry").onclick = rqRetry;
+  if ($("rqBegin")) $("rqBegin").onclick = rqBegin;
   if (!edit) return;
   document.querySelectorAll("[data-rqk]").forEach((b) => b.onclick = () => rqTap(Number(b.dataset.rqi), Number(b.dataset.rqk)));
   document.querySelectorAll("[data-rqnum]").forEach((b) => b.onclick = () => rqSaveNumber(Number(b.dataset.rqnum)));
@@ -142,7 +179,7 @@ async function rqSaveChoice(index) {
   if (!pos.length) { rqMark(index, "Tick at least one answer.", false); return; }
   rqMark(index, "saving…", true);
   try { await rpc("s_rq_answer", { p_device: rqToken, p_id: rqId, p_index: index, p_positions: pos, p_number: null }); rqMark(index, "✓ saved", true); }
-  catch (e) { rqMark(index, e.message, false); if (["QUIZ_CLOSED", "ALREADY_SUBMITTED"].includes(e.code)) rqRefresh(); }
+  catch (e) { rqMark(index, e.message, false); if (["QUIZ_CLOSED", "ALREADY_SUBMITTED", "NOT_STARTED", "TIME_UP"].includes(e.code)) rqRefresh(); }
 }
 
 async function rqSaveNumber(index) {
@@ -152,7 +189,7 @@ async function rqSaveNumber(index) {
   rqDrafts[index] = Number(v);
   rqSaving[index] = true; rqMark(index, "saving…", true);
   try { await rpc("s_rq_answer", { p_device: rqToken, p_id: rqId, p_index: index, p_positions: null, p_number: Number(v) }); rqMark(index, "✓ saved", true); }
-  catch (e) { rqMark(index, e.message, false); if (["QUIZ_CLOSED", "ALREADY_SUBMITTED"].includes(e.code)) rqRefresh(); }
+  catch (e) { rqMark(index, e.message, false); if (["QUIZ_CLOSED", "ALREADY_SUBMITTED", "NOT_STARTED", "TIME_UP"].includes(e.code)) rqRefresh(); }
   finally { rqSaving[index] = false; }
 }
 
@@ -162,12 +199,12 @@ async function rqSubmit() {
   if (!confirm(done < n ? `You answered ${done} of ${n} questions. Submit anyway? You can no longer change your answers.`
                         : "Submit the quiz? You can no longer change your answers.")) return;
   const b = $("rqSubmit"); b.disabled = true;
-  try { await rpc("s_rq_submit", { p_device: rqToken, p_id: rqId }); toast("Submitted ✓", "ok"); await rqRefresh(); }
+  try { await rpc("s_rq_submit", { p_device: rqToken, p_id: rqId }); clearInterval(rqTimer); toast("Submitted ✓", "ok"); await rqRefresh(); }
   catch (e) { toast(e.message, "error"); b.disabled = false; }
 }
 
 async function rqRetry() {
-  if (!confirm(`Start attempt ${rqData.attempt + 1}? The questions come back empty. Your mark of this attempt is kept.`)) return;
+  if (!confirm(`Start attempt ${rqData.attempt + 1}? The questions come back empty. Your mark of this attempt is kept.${rqTimed() ? ` You will press « Start » again and get ${rqData.time_limit_min} new minutes.` : ""}`)) return;
   const b = $("rqRetry"); b.disabled = true;
   try {
     await rpc("s_rq_retry", { p_device: rqToken, p_id: rqId });
@@ -195,8 +232,10 @@ async function rqContext() {
       <iframe id="rqCtxFrame" sandbox="" referrerpolicy="no-referrer" title="Context" style="flex:1;width:100%;border:0;background:#fff;border-radius:0 0 10px 10px"></iframe>`;
     document.body.appendChild(ov);
     $("rqCtxClose").onclick = () => { ov.style.display = "none"; };
-    $("rqCtxFrame").srcdoc = rqCtxHtml || "<p>No context page.</p>";
   }
+  // v38 fix: after a new attempt (another version) the window already exists: put the new page in it.
+  const doc = rqCtxHtml || "<p>No context page.</p>";
+  if ($("rqCtxFrame").srcdoc !== doc) $("rqCtxFrame").srcdoc = doc;
   ov.style.display = "flex";
 }
 

@@ -9,6 +9,8 @@
 // v37: versions A to D. The teacher picks 2 to 4 prepared quizzes (same number of questions, same points); each student
 // gets one version at random at the start of each attempt, balanced across the class, and a version not had yet on a new
 // attempt. Each version may have its own context page. Results: version per student, question counts per version.
+// v38: a time per attempt (1 to 300 minutes, or none). The student presses « Start », the clock runs, he may submit
+// before the end, and at the end the answers saved are handed in. Results: start time and time taken.
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -25,6 +27,7 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   VERSIONS_NOT_SAME_COUNT: "The versions must have the same number of questions.",
   VERSIONS_NOT_SAME_POINTS: "The versions must have the same total of points.",
   VERSIONS_NOT_SAME_KIND: "The versions must all be graded, or all be surveys.",
+  BAD_TIME_LIMIT: "The time per attempt must be a whole number of minutes, from 1 to 300 (or empty: no time limit).",
 });
 if (typeof ERROR_MESSAGES !== "undefined") {
   ERROR_MESSAGES.TEMPLATE_NOT_FOUND = ERROR_MESSAGES.TEMPLATE_NOT_FOUND || "Prepared quiz not found.";
@@ -47,7 +50,16 @@ const rqGroup = (g) => g ? g.replace(":", " ") : "Whole class";
 const rqWho = (q) => q.student_ids && q.student_ids.length ? `${q.student_ids.length} chosen student${q.student_ids.length > 1 ? "s" : ""}` : rqGroup(q.group);
 const rqVersText = (q) => q.versions && q.versions.length ? `${q.versions.length} versions (${q.versions.map((v) => v.label).join(", ")})` : "";
 const rqNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-const rqKeepText = (q) => q.max_attempts > 1 ? `${q.max_attempts} attempts, ${q.keep_mode === "last" ? "last" : "best"} mark kept` : "1 attempt";
+const rqKeepText = (q) => (q.max_attempts > 1 ? `${q.max_attempts} attempts, ${q.keep_mode === "last" ? "last" : "best"} mark kept` : "1 attempt") + (q.time_limit_min ? `, ${q.time_limit_min} min each` : "");
+// v38: the time limit typed by the teacher: null (none) or whole minutes 1..300 (checked again by the database).
+function rqTimeValue(id) {
+  const v = String($(id).value || "").trim();
+  if (v === "") return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 300) throw new Error(ERROR_MESSAGES.BAD_TIME_LIMIT);
+  return n;
+}
+const rqTaken = (b, s) => { if (!b || !s) return ""; const m = Math.round((new Date(s) - new Date(b)) / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`; };
 
 async function rqStudents() {
   if (!RQ.students) RQ.students = ((await rpc("t_list_students", { p_class: classId })) || []).filter((s) => !s.removed && !s.removed_at);
@@ -148,9 +160,11 @@ function rqRender() {
       <div class="form-grid rq-form">
         <label>Attempts per student <select id="rqAttempts">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
         <label id="rqKeepLbl" class="hidden">Mark kept <select id="rqKeep"><option value="best">The best attempt</option><option value="last">The last attempt</option></select></label>
+        <label>Time per attempt (minutes) <input type="number" id="rqTime" min="1" max="300" step="1" placeholder="none" inputmode="numeric"></label>
         <label><span id="rqCtxLbl">Context page (optional)</span> <input type="file" id="rqCtxFile" accept=".html,.htm,text/html"></label>
       </div>
-      <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.</p>
+      <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.
+        Time per attempt: empty = no clock. With a time, the student presses « Start », the questions appear and the clock runs; he may submit before the end; at the end his saved answers are handed in. Each new attempt gets the full time again.</p>
       <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqVersOn"> Several versions: each student gets one at random, another one on a new attempt</label></div>
       <div id="rqVersBox" class="hidden">
         <p class="muted small-t">Version A is the prepared quiz chosen above. Add 1 to 3 more: same number of questions and same points. The draw is balanced: each version is given about as often.</p>
@@ -210,6 +224,7 @@ async function rqCreate() {
   let html;
   try { html = await rqReadContext($("rqCtxFile")); } catch (e) { toast(e.message, "error"); return; }
   const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked };
+  try { const tl = rqTimeValue("rqTime"); if (tl) opts.time_limit_min = tl; } catch (e) { toast(e.message, "error"); return; }
   if (pick) opts.students = [...RQ.picked];
   if ($("rqVersOn").checked) {
     // Versions: A = the prepared quiz above, then B, C, D in the order chosen (empty ones skipped).
@@ -315,17 +330,18 @@ function rqRenderResults() {
     ${rqSettingsHtml(q)}
     <div class="card"><h3 style="margin-top:0">Questions</h3>${verPick}${qHtml}</div>
     <div class="card"><h3 style="margin-top:0">Students</h3>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${vers.length ? "<th>Version</th>" : ""}${multi ? "<th>Attempt</th>" : ""}<th>Answered</th><th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${vers.length ? "<th>Version</th>" : ""}${multi ? "<th>Attempt</th>" : ""}<th>Answered</th>${q.time_limit_min ? "<th>Started</th><th>Time taken</th>" : ""}<th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
       ${sts.map((s) => `<tr><td><strong>${esc(s.last_name)}</strong> ${esc(s.first_name)}<div class="muted small-t">${esc(s.matricule)}</div></td>
         <td class="small-t">${esc([s.td, s.tp].filter(Boolean).join(" · "))}</td>
         ${vers.length ? `<td><strong>${esc(s.version || "—")}</strong></td>` : ""}
         ${multi ? `<td>${s.attempt || 1} / ${q.max_attempts}</td>` : ""}
         <td>${s.answered} / ${qs.length}</td>
+        ${q.time_limit_min ? `<td class="small-t">${s.began_at ? esc(rqWhen(s.began_at)) : "—"}</td><td class="small-t">${s.began_at ? (s.submitted_at ? esc(rqTaken(s.began_at, s.submitted_at)) : `<span class="chip green">running</span>`) : "—"}</td>` : ""}
         <td class="small-t">${s.submitted_at ? esc(rqWhen(s.submitted_at)) : s.answered ? `<span class="muted">not submitted</span>` : "—"}</td>
         ${graded ? `<td>${s.mark == null ? "—" : `<strong>${Number(s.mark).toFixed(2)}</strong>`}${rqHistory(s)}</td>` : ""}
-        <td>${s.submitted_at && q.open ? `<button class="btn sec sm" data-rqreopen="${s.id}" title="He may change his answers again">Let him change</button>` : ""}</td></tr>`).join("")
+        <td>${s.submitted_at && q.open ? `<button class="btn sec sm" data-rqreopen="${s.id}" title="He may change his answers again${q.time_limit_min ? " (he presses Start again and gets the full time)" : ""}">Let him change</button>` : ""}</td></tr>`).join("")
         || `<tr><td colspan="8" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
-      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}</p>
+      <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${q.time_limit_min ? ` Timed: ${q.time_limit_min} min per attempt from the student's « Start »; at the end his saved answers are handed in by themselves.` : ""}${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}</p>
     </div>`;
   $("rqBack").onclick = () => { RQ.open = null; rqLoad(); };
   $("rqReload").onclick = () => rqOpenResults(q.id);
@@ -360,6 +376,7 @@ function rqSettingsHtml(q) {
     <div class="form-grid rq-form">
       <label>Attempts per student <select id="rqSetAtt">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === q.max_attempts ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label>Mark kept <select id="rqSetKeep"><option value="best" ${q.keep_mode !== "last" ? "selected" : ""}>The best attempt</option><option value="last" ${q.keep_mode === "last" ? "selected" : ""}>The last attempt</option></select></label>
+      <label>Time per attempt (minutes) <input type="number" id="rqSetTime" min="1" max="300" step="1" placeholder="none" value="${q.time_limit_min || ""}" inputmode="numeric"></label>
       <label>Who <select id="rqSetWho"><option value="all" ${q.student_ids ? "" : "selected"}>${esc(rqGroup(q.group))}</option><option value="pick" ${q.student_ids ? "selected" : ""}>Chosen students…</option></select></label>
     </div>
     <div id="rqSetPickBox" class="${q.student_ids ? "" : "hidden"}">${rqPickerHtml("rqSet")}</div>
@@ -399,6 +416,8 @@ function rqSettingsWire(q) {
   });
   $("rqSetSave").onclick = async () => {
     const opts = { max_attempts: Number($("rqSetAtt").value), keep_mode: $("rqSetKeep").value };
+    try { opts.time_limit_min = rqTimeValue("rqSetTime"); } catch (e) { toast(e.message, "error"); return; }
+    if (opts.time_limit_min !== (q.time_limit_min || null) && q.started && !confirm("Students have already started. The new time counts from their own start. Change it?")) return;
     if ($("rqSetAfter")) opts.mark_after_submit = $("rqSetAfter").checked;
     if ($("rqSetWho").value === "pick") {
       if (!RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
@@ -425,9 +444,9 @@ function rqExport() {
   const qsOf = (s) => (vers.find((v) => v.label === s.version) || {}).questions || qs;
   const graded = q.graded && Number(r.max) > 0;
   const wb = XLSX.utils.book_new();
-  const head = ["Student number", "Last name", "First name", "TD", "TP", ...(vers.length ? ["Version"] : []), "Attempt", "Answered", "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
+  const head = ["Student number", "Last name", "First name", "TD", "TP", ...(vers.length ? ["Version"] : []), "Attempt", "Answered", ...(q.time_limit_min ? ["Started", "Time taken"] : []), "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
     ...qs.map((qq, i) => `Q${i + 1}${qq.ref && !vers.length ? " " + qq.ref : ""}`)];
-  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", ...(vers.length ? [s.version || ""] : []), s.attempt || 1, s.answered, s.submitted_at ? rqWhen(s.submitted_at) : "",
+  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", ...(vers.length ? [s.version || ""] : []), s.attempt || 1, s.answered, ...(q.time_limit_min ? [s.began_at ? rqWhen(s.began_at) : "", rqTaken(s.began_at, s.submitted_at)] : []), s.submitted_at ? rqWhen(s.submitted_at) : "",
     ...(graded ? [s.score == null ? "" : Number(s.score), s.mark == null ? "" : Number(s.mark),
                   (s.attempts || []).filter((t) => t.mark != null).map((t) => Number(t.mark).toFixed(2) + (t.version ? ` (${t.version})` : "")).join(" ; ")] : []),
     ...qsOf(s).map((qq) => rqAnswerText(qq, s.choices[qq.id]))]);
