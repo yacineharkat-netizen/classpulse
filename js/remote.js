@@ -4,6 +4,7 @@
 // - « Submit » hands the quiz in (one time): after that the answers can no longer change;
 // - at the deadline the quiz closes by itself: the answers saved count, submitted or not;
 // - the mark is shown only if the teacher chose it, once the quiz is closed.
+// v37: the version drawn for this attempt is shown under the title; a new attempt reloads the context page.
 // v36: online mock exam. Several attempts (« Start attempt 2 »), a « Context » button that opens the page of the
 // teacher (statement, schema, data; no script runs in it), the mark right after each submission if the teacher chose it.
 
@@ -104,8 +105,8 @@ function rqRender() {
     return `<div class="rq-item ${ok ? "done" : ""}" id="rqItem${it.index}"><div class="rq-qt">${it.index + 1}. ${esc(it.text)}</div>${body}
       <div class="rq-saved" id="rqSaved${it.index}">${ok ? "✓ saved" : ""}</div></div>`;
   }).join("");
-  const past = (d.attempts || []).length ? `<div class="card small-t">Earlier attempts: ${d.attempts.map((t) => `n° ${t.n}${t.mark != null ? " → " + Number(t.mark).toFixed(2) + " / " + Number(d.total_points) : ""}`).join(" · ")}</div>` : "";
-  $("view").innerHTML = `<div class="card"><strong style="font-size:18px">${esc(d.title)}</strong><div class="muted">${esc(d.class || "")} · ${esc(d.student.last_name)} ${esc(d.student.first_name)}${d.max_attempts > 1 ? ` · attempt ${d.attempt} / ${d.max_attempts}` : ""}</div></div>
+  const past = (d.attempts || []).length ? `<div class="card small-t">Earlier attempts: ${d.attempts.map((t) => `n° ${t.n}${t.version ? " (version " + esc(t.version) + ")" : ""}${t.mark != null ? " → " + Number(t.mark).toFixed(2) + " / " + Number(d.total_points) : ""}`).join(" · ")}</div>` : "";
+  $("view").innerHTML = `<div class="card"><strong style="font-size:18px">${esc(d.title)}</strong><div class="muted">${esc(d.class || "")} · ${esc(d.student.last_name)} ${esc(d.student.first_name)}${d.version ? ` · version ${esc(d.version)}` : ""}${d.max_attempts > 1 ? ` · attempt ${d.attempt} / ${d.max_attempts}` : ""}</div></div>
     ${d.has_context ? `<button id="rqCtxBtn" class="rq-ctx-btn" style="position:fixed;top:10px;right:10px;z-index:50;width:auto;box-shadow:0 2px 8px rgba(0,0,0,.25)">📄 Context</button>` : ""}
     ${head}${past}${items}
     ${edit ? `<div class="rq-bottom"><button id="rqSubmit" style="width:100%">Submit (${done} / ${n} answered)</button></div>` : ""}
@@ -171,6 +172,7 @@ async function rqRetry() {
   try {
     await rpc("s_rq_retry", { p_device: rqToken, p_id: rqId });
     Object.keys(rqDrafts).forEach((k) => delete rqDrafts[k]);
+    rqCtxHtml = null; // v37: a new attempt may come with another version, so another context page
     toast(`Attempt ${rqData.attempt + 1}: good luck.`, "ok");
     await rqRefresh();
     window.scrollTo(0, 0);

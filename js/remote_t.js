@@ -6,8 +6,11 @@
 // Kept apart from the sessions: no attendance, no absence, not in the marks columns.
 // v36: online mock exam. Attempts (1 to 5, best or last mark kept), chosen students only, a context page
 // (HTML uploaded by the teacher, shown next to the questions), the mark shown right after each submission.
+// v37: versions A to D. The teacher picks 2 to 4 prepared quizzes (same number of questions, same points); each student
+// gets one version at random at the start of each attempt, balanced across the class, and a version not had yet on a new
+// attempt. Each version may have its own context page. Results: version per student, question counts per version.
 
-const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null };
+const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
 
 if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
@@ -17,7 +20,17 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   CONTEXT_TOO_BIG: "The context page is too big (600 KB at most): remove the pictures, or make them smaller.",
   BAD_OPTION: "Invalid option.",
   REMOTE_QUIZ_NOT_FOUND: "Remote quiz not found.",
+  BAD_VERSIONS: "Versions: choose 2 to 4 different prepared quizzes.",
+  VERSIONS_LOCKED: "The versions cannot change any more: students have already started.",
+  VERSIONS_NOT_SAME_COUNT: "The versions must have the same number of questions.",
+  VERSIONS_NOT_SAME_POINTS: "The versions must have the same total of points.",
+  VERSIONS_NOT_SAME_KIND: "The versions must all be graded, or all be surveys.",
 });
+if (typeof ERROR_MESSAGES !== "undefined") {
+  ERROR_MESSAGES.TEMPLATE_NOT_FOUND = ERROR_MESSAGES.TEMPLATE_NOT_FOUND || "Prepared quiz not found.";
+  ERROR_MESSAGES.REMOTE_NO_DRAW = ERROR_MESSAGES.REMOTE_NO_DRAW || "A prepared quiz with drawn questions cannot be sent as a remote quiz.";
+}
+const RQ_LABELS = ["A", "B", "C", "D"];
 
 if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.class.includes("remote")) SPACE_TABS.class.push("remote");
 if (typeof TAB_LABEL !== "undefined") TAB_LABEL.remote = "Remote quiz";
@@ -32,6 +45,7 @@ const rqWhen = (t) => t ? new Date(t).toLocaleString([], { weekday: "short", day
 const rqLocal = (t) => { const d = new Date(t); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const rqGroup = (g) => g ? g.replace(":", " ") : "Whole class";
 const rqWho = (q) => q.student_ids && q.student_ids.length ? `${q.student_ids.length} chosen student${q.student_ids.length > 1 ? "s" : ""}` : rqGroup(q.group);
+const rqVersText = (q) => q.versions && q.versions.length ? `${q.versions.length} versions (${q.versions.map((v) => v.label).join(", ")})` : "";
 const rqNorm = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 const rqKeepText = (q) => q.max_attempts > 1 ? `${q.max_attempts} attempts, ${q.keep_mode === "last" ? "last" : "best"} mark kept` : "1 attempt";
 
@@ -134,9 +148,16 @@ function rqRender() {
       <div class="form-grid rq-form">
         <label>Attempts per student <select id="rqAttempts">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${n}</option>`).join("")}</select></label>
         <label id="rqKeepLbl" class="hidden">Mark kept <select id="rqKeep"><option value="best">The best attempt</option><option value="last">The last attempt</option></select></label>
-        <label>Context page (optional) <input type="file" id="rqCtxFile" accept=".html,.htm,text/html"></label>
+        <label><span id="rqCtxLbl">Context page (optional)</span> <input type="file" id="rqCtxFile" accept=".html,.htm,text/html"></label>
       </div>
       <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.</p>
+      <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqVersOn"> Several versions: each student gets one at random, another one on a new attempt</label></div>
+      <div id="rqVersBox" class="hidden">
+        <p class="muted small-t">Version A is the prepared quiz chosen above. Add 1 to 3 more: same number of questions and same points. The draw is balanced: each version is given about as often.</p>
+        ${RQ_LABELS.slice(1).map((l) => `<div class="form-grid rq-form">
+          <label>Version ${l} <select id="rqVer${l}"><option value="">— none —</option>${tplOptions}</select></label>
+          <label>Context page of version ${l} <input type="file" id="rqVerCtx${l}" accept=".html,.htm,text/html"></label></div>`).join("")}
+      </div>
       <div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqNotify" checked> Notify the phones (students who turned the notifications on)</label>
       <label class="tick"><input type="checkbox" id="rqShowMark"> Graded quiz: show the mark to the student once the quiz is closed</label>
       <label class="tick"><input type="checkbox" id="rqMarkAfter"> Graded quiz: show the mark right after each submission (the right answers stay hidden)</label></div>
@@ -148,7 +169,7 @@ function rqRender() {
       ${(d.quizzes || []).length ? `<div class="mp-scroll"><table class="mp-table rq-table"><thead><tr><th>Quiz</th><th>Who</th><th>Deadline</th><th>Status</th><th>Started</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${d.quizzes.map((q) => `<tr>
           <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
-          <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}</div></td>
+          <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""}</div></td>
           <td class="small-t">${esc(rqWhen(q.closed_at || q.closes_at))}</td>
           <td>${q.open ? `<span class="chip green">open</span>` : `<span class="chip">closed</span>`}</td>
           <td>${q.started} / ${q.eligible}</td>
@@ -168,6 +189,11 @@ function rqRender() {
       if (pick) rqPickerFill("rqNew");
     };
     $("rqAttempts").onchange = () => $("rqKeepLbl").classList.toggle("hidden", Number($("rqAttempts").value) < 2);
+    $("rqVersOn").onchange = () => {
+      const on = $("rqVersOn").checked;
+      $("rqVersBox").classList.toggle("hidden", !on);
+      $("rqCtxLbl").textContent = on ? "Context page of version A" : "Context page (optional)";
+    };
   }
   box.querySelectorAll("[data-rqres]").forEach((b) => b.onclick = () => rqOpenResults(b.dataset.rqres));
   box.querySelectorAll("[data-rqext]").forEach((b) => b.onclick = () => rqExtend(b.dataset.rqext));
@@ -185,7 +211,19 @@ async function rqCreate() {
   try { html = await rqReadContext($("rqCtxFile")); } catch (e) { toast(e.message, "error"); return; }
   const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked };
   if (pick) opts.students = [...RQ.picked];
-  if (html) opts.context_html = html;
+  if ($("rqVersOn").checked) {
+    // Versions: A = the prepared quiz above, then B, C, D in the order chosen (empty ones skipped).
+    const tids = [tpl], files = [$("rqCtxFile")];
+    RQ_LABELS.slice(1).forEach((l) => { if ($("rqVer" + l).value) { tids.push($("rqVer" + l).value); files.push($("rqVerCtx" + l)); } });
+    if (tids.length < 2) { toast("Choose at least version B, or untick « Several versions ».", "error"); return; }
+    if (new Set(tids).size !== tids.length) { toast(ERROR_MESSAGES.BAD_VERSIONS, "error"); return; }
+    opts.versions = tids;
+    opts.version_contexts = {};
+    try {
+      for (let i = 0; i < files.length; i++) { const h = i === 0 ? html : await rqReadContext(files[i]); if (h) opts.version_contexts[RQ_LABELS[i]] = h; }
+    } catch (e) { toast(e.message, "error"); return; }
+    if (!Object.keys(opts.version_contexts).length) delete opts.version_contexts;
+  } else if (html) opts.context_html = html;
   const btn = $("rqCreate"); btn.disabled = true;
   try {
     await rpc("t_rq_create_v36", { p_class: classId, p_template: tpl, p_closes_at: new Date(until).toISOString(),
@@ -232,7 +270,13 @@ function rqAnswerText(qq, c) {
 
 function rqRenderResults() {
   const box = $("rqBox");
-  const r = RQ.res, q = r.quiz, qs = r.questions || [], sts = r.students || [];
+  const r = RQ.res, q = r.quiz, sts = r.students || [];
+  const vers = r.versions || [];
+  if (!vers.some((v) => v.label === RQ.ver)) RQ.ver = vers.length ? vers[0].label : null;
+  const qs = RQ.ver ? vers.find((v) => v.label === RQ.ver).questions || [] : r.questions || [];
+  const verPick = vers.length ? `<div class="row-actions" style="margin:0 0 8px">Version: ${vers.map((v) =>
+      `<button class="btn ${v.label === RQ.ver ? "" : "sec"} sm" data-rqver="${v.label}" title="${esc(v.title)}">${v.label} · ${sts.filter((s) => s.version === v.label).length} student(s)</button>`).join(" ")}</div>
+    <p class="muted small-t" style="margin-top:0">${esc(vers.find((v) => v.label === RQ.ver).title)}: the counts below are the current attempts that got this version.</p>` : "";
   const qHtml = qs.map((qq, i) => {
     let body;
     if (qq.qtype === "choice") {
@@ -258,7 +302,7 @@ function rqRenderResults() {
         <button class="btn sec sm" id="rqBack">← Remote quizzes</button>
         <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button></span></div>
       <h3>${esc(q.title)}</h3>
-      <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
+      <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
         · ${q.graded ? `graded /${Number(q.total_points)}` : "survey"}</p>
       <div class="mp-kpis"><div><strong>${q.eligible}</strong><span>students</span></div><div><strong>${q.started}</strong><span>started</span></div><div><strong>${q.submitted}</strong><span>submitted</span></div>
         ${graded ? `<div><strong>${rqAvg(sts)}</strong><span>average /${Number(q.total_points)}</span></div>` : ""}</div>
@@ -269,22 +313,24 @@ function rqRenderResults() {
       </div>
     </div>
     ${rqSettingsHtml(q)}
-    <div class="card"><h3 style="margin-top:0">Questions</h3>${qHtml}</div>
+    <div class="card"><h3 style="margin-top:0">Questions</h3>${verPick}${qHtml}</div>
     <div class="card"><h3 style="margin-top:0">Students</h3>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${multi ? "<th>Attempt</th>" : ""}<th>Answered</th><th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Group</th>${vers.length ? "<th>Version</th>" : ""}${multi ? "<th>Attempt</th>" : ""}<th>Answered</th><th>Submitted</th>${graded ? `<th>Mark /${Number(q.total_points)}</th>` : ""}<th></th></tr></thead><tbody>
       ${sts.map((s) => `<tr><td><strong>${esc(s.last_name)}</strong> ${esc(s.first_name)}<div class="muted small-t">${esc(s.matricule)}</div></td>
         <td class="small-t">${esc([s.td, s.tp].filter(Boolean).join(" · "))}</td>
+        ${vers.length ? `<td><strong>${esc(s.version || "—")}</strong></td>` : ""}
         ${multi ? `<td>${s.attempt || 1} / ${q.max_attempts}</td>` : ""}
         <td>${s.answered} / ${qs.length}</td>
         <td class="small-t">${s.submitted_at ? esc(rqWhen(s.submitted_at)) : s.answered ? `<span class="muted">not submitted</span>` : "—"}</td>
         ${graded ? `<td>${s.mark == null ? "—" : `<strong>${Number(s.mark).toFixed(2)}</strong>`}${rqHistory(s)}</td>` : ""}
         <td>${s.submitted_at && q.open ? `<button class="btn sec sm" data-rqreopen="${s.id}" title="He may change his answers again">Let him change</button>` : ""}</td></tr>`).join("")
-        || `<tr><td colspan="6" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
+        || `<tr><td colspan="8" class="muted">Nobody here.</td></tr>`}</tbody></table></div>
       <p class="muted small-t">« Answered » counts the answers saved, submitted or not. When the quiz closes, the answers saved count even if not submitted.${multi ? ` The mark is the ${q.keep_mode === "last" ? "last" : "best"} of the attempts; the marks of the earlier attempts are shown under it.` : ""}</p>
     </div>`;
   $("rqBack").onclick = () => { RQ.open = null; rqLoad(); };
   $("rqReload").onclick = () => rqOpenResults(q.id);
   $("rqExport").onclick = rqExport;
+  box.querySelectorAll("[data-rqver]").forEach((b) => b.onclick = () => { RQ.ver = b.dataset.rqver; rqRenderResults(); });
   $("rqExt").onclick = () => rqExtend(q.id);
   if ($("rqCl")) $("rqCl").onclick = () => rqClose(q.id);
   if ($("rqSm")) $("rqSm").onchange = async (e) => {
@@ -305,7 +351,7 @@ function rqAvg(sts) {
 
 function rqHistory(s) {
   const a = (s.attempts || []).filter((t) => t.mark != null);
-  return a.length ? `<div class="muted small-t">before: ${a.map((t) => Number(t.mark).toFixed(2)).join(", ")}</div>` : "";
+  return a.length ? `<div class="muted small-t">before: ${a.map((t) => Number(t.mark).toFixed(2) + (t.version ? ` (${esc(t.version)})` : "")).join(", ")}</div>` : "";
 }
 
 // v36: settings of a sent quiz (attempts, mark kept, students, context page, mark after each submission).
@@ -320,6 +366,12 @@ function rqSettingsHtml(q) {
     ${q.graded ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetAfter" ${q.mark_after_submit ? "checked" : ""}> Show the mark right after each submission</label></div>` : ""}
     <p class="small-t">Context page: ${q.has_context ? `<strong>yes</strong> (${Math.ceil(q.context_size / 1024)} KB) <button class="btn sec sm" id="rqSetCtxSee">See it</button> <button class="btn sec sm" id="rqSetCtxDel">Remove</button>` : "none"}
       · <label style="display:inline">${q.has_context ? "Replace" : "Add"}: <input type="file" id="rqSetCtxFile" accept=".html,.htm,text/html" style="width:auto"></label></p>
+    ${q.versions && q.versions.length ? `<p class="small-t" style="margin-bottom:4px"><strong>Versions</strong> <span class="muted">(fixed once a student has started; a version without its own context page uses the context page above)</span></p>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Version</th><th>Prepared quiz</th><th>Given</th><th>Context page</th></tr></thead><tbody>
+      ${q.versions.map((v) => `<tr><td><strong>${esc(v.label)}</strong></td><td class="small-t">${esc(v.title)} · ${v.count} q</td><td>${v.given}</td>
+        <td class="small-t">${v.has_context ? `${Math.ceil(v.context_size / 1024)} KB <button class="btn sec sm" data-rqvsee="${v.label}">See it</button> <button class="btn sec sm" data-rqvdel="${v.label}">Remove</button>` : "none"}
+          · ${v.has_context ? "Replace" : "Add"}: <input type="file" data-rqvfile="${v.label}" accept=".html,.htm,text/html" style="width:auto"></td></tr>`).join("")}
+      </tbody></table></div>` : ""}
     <div class="row-actions"><button class="btn" id="rqSetSave">Save the settings</button></div></div>`;
 }
 
@@ -338,6 +390,13 @@ function rqSettingsWire(q) {
     if (!confirm("Remove the context page of this quiz?")) return;
     try { await rpc("t_rq_set", { p_id: q.id, p_opts: { context_html: null } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
   };
+  document.querySelectorAll("[data-rqvsee]").forEach((b) => b.onclick = async () => {
+    try { const c = await rpc("t_rq_context_v", { p_id: q.id, p_label: b.dataset.rqvsee }); rqShowContext(c.title, c.html); } catch (e) { toast(e.message, "error"); }
+  });
+  document.querySelectorAll("[data-rqvdel]").forEach((b) => b.onclick = async () => {
+    if (!confirm(`Remove the context page of version ${b.dataset.rqvdel}?`)) return;
+    try { await rpc("t_rq_set", { p_id: q.id, p_opts: { version_contexts: { [b.dataset.rqvdel]: null } } }); toast("Removed.", "ok"); rqOpenResults(q.id); } catch (e) { toast(e.message, "error"); }
+  });
   $("rqSetSave").onclick = async () => {
     const opts = { max_attempts: Number($("rqSetAtt").value), keep_mode: $("rqSetKeep").value };
     if ($("rqSetAfter")) opts.mark_after_submit = $("rqSetAfter").checked;
@@ -346,7 +405,12 @@ function rqSettingsWire(q) {
       opts.students = [...RQ.picked];
     } else opts.students = null;
     if (q.student_ids && opts.students === null && !confirm("Open the quiz to the whole class again?")) return;
-    try { const html = await rqReadContext($("rqSetCtxFile")); if (html) opts.context_html = html; } catch (e) { toast(e.message, "error"); return; }
+    try {
+      const html = await rqReadContext($("rqSetCtxFile")); if (html) opts.context_html = html;
+      const vc = {};
+      for (const inp of document.querySelectorAll("[data-rqvfile]")) { const h = await rqReadContext(inp); if (h) vc[inp.dataset.rqvfile] = h; }
+      if (Object.keys(vc).length) opts.version_contexts = vc;
+    } catch (e) { toast(e.message, "error"); return; }
     const b = $("rqSetSave"); b.disabled = true;
     try { await rpc("t_rq_set", { p_id: q.id, p_opts: opts }); toast("Saved.", "ok"); await rqOpenResults(q.id); }
     catch (e) { toast(e.message, "error"); b.disabled = false; }
@@ -354,26 +418,31 @@ function rqSettingsWire(q) {
 }
 
 function rqExport() {
-  const r = RQ.res, q = r.quiz, qs = r.questions || [], sts = r.students || [];
+  const r = RQ.res, q = r.quiz, sts = r.students || [];
+  const vers = r.versions || [];
+  const qs = r.questions || [];
+  // With versions, question n of a student is question n of his own version.
+  const qsOf = (s) => (vers.find((v) => v.label === s.version) || {}).questions || qs;
   const graded = q.graded && Number(r.max) > 0;
   const wb = XLSX.utils.book_new();
-  const head = ["Student number", "Last name", "First name", "TD", "TP", "Attempt", "Answered", "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
-    ...qs.map((qq, i) => `Q${i + 1}${qq.ref ? " " + qq.ref : ""}`)];
-  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", s.attempt || 1, s.answered, s.submitted_at ? rqWhen(s.submitted_at) : "",
+  const head = ["Student number", "Last name", "First name", "TD", "TP", ...(vers.length ? ["Version"] : []), "Attempt", "Answered", "Submitted", ...(graded ? ["Score", "Mark /" + Number(q.total_points), "Earlier attempts"] : []),
+    ...qs.map((qq, i) => `Q${i + 1}${qq.ref && !vers.length ? " " + qq.ref : ""}`)];
+  const rows = sts.map((s) => [s.matricule, s.last_name, s.first_name, s.td || "", s.tp || "", ...(vers.length ? [s.version || ""] : []), s.attempt || 1, s.answered, s.submitted_at ? rqWhen(s.submitted_at) : "",
     ...(graded ? [s.score == null ? "" : Number(s.score), s.mark == null ? "" : Number(s.mark),
-                  (s.attempts || []).filter((t) => t.mark != null).map((t) => Number(t.mark).toFixed(2)).join(" ; ")] : []),
-    ...qs.map((qq) => rqAnswerText(qq, s.choices[qq.id]))]);
+                  (s.attempts || []).filter((t) => t.mark != null).map((t) => Number(t.mark).toFixed(2) + (t.version ? ` (${t.version})` : "")).join(" ; ")] : []),
+    ...qsOf(s).map((qq) => rqAnswerText(qq, s.choices[qq.id]))]);
   const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
   ws["!cols"] = head.map((h) => ({ wch: Math.max(8, Math.min(24, h.length + 2)) }));
   XLSX.utils.book_append_sheet(wb, ws, "Students");
-  const sum = [["Question", "Text", "Option", "Answers", "Correct"]];
-  qs.forEach((qq, i) => {
-    if (qq.qtype === "choice") (qq.options || []).forEach((o, k) => sum.push([`Q${i + 1}`, k === 0 ? qq.text : "", `${LETTERS[k]}. ${o}`, (qq.counts || [])[k] || 0,
+  const sum = [[...(vers.length ? ["Version"] : []), "Question", "Text", "Option", "Answers", "Correct"]];
+  (vers.length ? vers : [{ label: null, questions: qs }]).forEach((v) => (v.questions || []).forEach((qq, i) => {
+    const pre = v.label ? [v.label] : [];
+    if (qq.qtype === "choice") (qq.options || []).forEach((o, k) => sum.push([...pre, `Q${i + 1}`, k === 0 ? qq.text : "", `${LETTERS[k]}. ${o}`, (qq.counts || [])[k] || 0,
       qq.survey ? "" : (qq.correct || []).includes(k) ? "yes" : ""]));
-    else sum.push([`Q${i + 1}`, qq.text, "number", qq.answers, ""]);
-  });
+    else sum.push([...pre, `Q${i + 1}`, qq.text, "number", qq.answers, ""]);
+  }));
   const ws2 = XLSX.utils.aoa_to_sheet(sum);
-  ws2["!cols"] = [{ wch: 8 }, { wch: 60 }, { wch: 60 }, { wch: 9 }, { wch: 8 }];
+  ws2["!cols"] = [...(vers.length ? [{ wch: 8 }] : []), { wch: 8 }, { wch: 60 }, { wch: 60 }, { wch: 9 }, { wch: 8 }];
   XLSX.utils.book_append_sheet(wb, ws2, "Summary");
   const cls = (classNames[classId] || "class").replace(/[^\w-]+/g, "_");
   const ttl = q.title.replace(/[^\w-]+/g, "_").slice(0, 40);
