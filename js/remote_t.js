@@ -17,6 +17,9 @@
 // v39: « Show the right answers to the students »: never / after the quiz closes / after the student's last attempt /
 // after each attempt. And an « Answer key » page (an .html file) per quiz or per version, that the students open once the
 // answers are shown. Nothing is shown while an attempt is still running.
+// v40: « Answer sheet »: buttons (as before) or bubbles, like the paper answer sheet of the final exam (numbered circles
+// in the paper order of the choices, digit columns for a number). « Title for the students » (the teacher keeps the real
+// title in his lists and results) and « Show the variant (A, B...) to the students ».
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -37,6 +40,10 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   BAD_REVEAL: "Choose when the right answers are shown.",
   ANSWER_KEY_TOO_BIG: "The answer key page is too big (600 KB at most): remove the pictures, or make them smaller.",
 });
+const RQ_SHEET_HELP = `Bubbles: as on the paper answer sheet. The choices keep the order of the prepared quiz (no shuffle), so their numbers match the answer key; the student fills the circles. A number is filled one digit per column (0 to 9), the last digit on the right: 6 columns, or the number set in the question (cols); a question with « pick » is one row of numbered circles. A number that is not a whole number ≥ 0 keeps the number box.`;
+function rqSheetSelect(id, cur) {
+  return `<select id="${id}"><option value="normal" ${cur !== "bubbles" ? "selected" : ""}>Buttons and a number box</option><option value="bubbles" ${cur === "bubbles" ? "selected" : ""}>Bubbles, like the paper sheet</option></select>`;
+}
 const RQ_REVEAL = [
   ["never", "Never"],
   ["after_close", "After the quiz closes"],
@@ -186,6 +193,11 @@ function rqRender() {
         <label>Show the right answers to the students ${rqRevealSelect("rqReveal", "never")}</label>
         <label><span id="rqKeyLbl">Answer key page (optional)</span> <input type="file" id="rqKeyFile" accept=".html,.htm,text/html"></label>
       </div>
+      <div class="form-grid rq-form">
+        <label>Answer sheet ${rqSheetSelect("rqSheet", "normal")}</label>
+        <label>Title for the students (optional) <input type="text" id="rqStuTitle" maxlength="200" placeholder="same as the prepared quiz"></label>
+      </div>
+      <p class="muted small-t">${RQ_SHEET_HELP}</p>
       <p class="muted small-t">${RQ_REVEAL_HELP} Answer key page: an .html file (the corrected exam), opened with an « Answer key » button once the answers are shown.</p>
       <p class="muted small-t">Context page: an .html file (statement, schema, data) the students open with a « Context » button next to the questions. Its scripts do not run.
         Time per attempt: empty = no clock. With a time, the student presses « Start », the questions appear and the clock runs; he may submit before the end; at the end his saved answers are handed in. Each new attempt gets the full time again.</p>
@@ -207,7 +219,7 @@ function rqRender() {
       <h3 style="margin-top:0">Remote quizzes of this class</h3>
       ${(d.quizzes || []).length ? `<div class="mp-scroll"><table class="mp-table rq-table"><thead><tr><th>Quiz</th><th>Who</th><th>Deadline</th><th>Status</th><th>Started</th><th>Submitted</th><th></th></tr></thead><tbody>
         ${d.quizzes.map((q) => `<tr>
-          <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
+          <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.student_title ? `students see « ${esc(q.student_title)} » · ` : ""}${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
           <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""}${rqRevealText(q.reveal_mode) ? " · " + esc(rqRevealText(q.reveal_mode)) : ""}</div></td>
           <td class="small-t">${esc(rqWhen(q.closed_at || q.closes_at))}</td>
           <td>${q.open ? `<span class="chip green">open</span>` : `<span class="chip">closed</span>`}</td>
@@ -250,7 +262,8 @@ async function rqCreate() {
   let html, key;
   try { html = await rqReadContext($("rqCtxFile")); key = await rqReadContext($("rqKeyFile"), "answer key"); } catch (e) { toast(e.message, "error"); return; }
   const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked,
-    reveal_answers: $("rqReveal").value };
+    reveal_answers: $("rqReveal").value, answer_style: $("rqSheet").value };
+  if ($("rqStuTitle").value.trim()) opts.student_title = $("rqStuTitle").value.trim();
   try { const tl = rqTimeValue("rqTime"); if (tl) opts.time_limit_min = tl; } catch (e) { toast(e.message, "error"); return; }
   if (pick) opts.students = [...RQ.picked];
   if ($("rqVersOn").checked) {
@@ -431,6 +444,12 @@ function rqSettingsHtml(q) {
       <label>Who <select id="rqSetWho"><option value="all" ${q.student_ids ? "" : "selected"}>${esc(rqGroup(q.group))}</option><option value="pick" ${q.student_ids ? "selected" : ""}>Chosen students…</option></select></label>
     </div>
     <div id="rqSetPickBox" class="${q.student_ids ? "" : "hidden"}">${rqPickerHtml("rqSet")}</div>
+    <div class="form-grid rq-form">
+      <label>Answer sheet ${rqSheetSelect("rqSetSheet", q.answer_style)}</label>
+      <label>Title for the students <input type="text" id="rqSetStuTitle" maxlength="200" placeholder="${esc(q.title)}" value="${esc(q.student_title || "")}"></label>
+    </div>
+    ${(q.versions || []).length ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetShowVer" ${q.show_version !== false ? "checked" : ""}> Show the variant (A, B…) to the students</label></div>` : ""}
+    <p class="muted small-t">${RQ_SHEET_HELP}</p>
     ${q.graded ? `<div class="rq-ticks"><label class="tick"><input type="checkbox" id="rqSetAfter" ${q.mark_after_submit ? "checked" : ""}> Show the mark right after each submission</label></div>
       <div class="form-grid rq-form"><label>Show the right answers to the students ${rqRevealSelect("rqSetReveal", q.reveal_mode)}</label></div>
       <p class="muted small-t">${RQ_REVEAL_HELP}</p>` : ""}
@@ -491,6 +510,9 @@ function rqSettingsWire(q) {
     if (opts.time_limit_min !== (q.time_limit_min || null) && q.started && !confirm("Students have already started. The new time counts from their own start. Change it?")) return;
     if ($("rqSetAfter")) opts.mark_after_submit = $("rqSetAfter").checked;
     if ($("rqSetReveal")) opts.reveal_answers = $("rqSetReveal").value;
+    opts.answer_style = $("rqSetSheet").value;
+    opts.student_title = $("rqSetStuTitle").value.trim() || null;
+    if ($("rqSetShowVer")) opts.show_version = $("rqSetShowVer").checked;
     if ($("rqSetWho").value === "pick") {
       if (!RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
       opts.students = [...RQ.picked];
