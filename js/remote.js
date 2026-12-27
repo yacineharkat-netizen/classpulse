@@ -368,6 +368,12 @@ function rqColsHtml(it, mine, edit) {
     rqDigits[it.index] = txt.length && txt.length <= n && /^[0-9]+$/.test(txt) ? Array(n - txt.length).fill(null).concat([...txt].map(Number)) : Array(n).fill(null);
   }
   const dg = rqDigits[it.index];
+  // v40.1: a one-digit answer (a known small range, e.g. a message number 0 to 8) is one horizontal row
+  if (n === 1) {
+    let row = "";
+    for (let v = 0; v <= 9; v++) row += `<button class="rq-bub${dg[0] === v ? " on" : ""}" data-rqc="${it.index}" data-rqcol="0" data-rqd="${v}" aria-label="${v}" ${edit ? "" : "disabled"}>${v}</button>`;
+    return `<div class="rq-bub-hint">Fill one circle.${it.unit ? " Unit: " + esc(it.unit) + "." : ""}</div><div class="rq-bub-row">${row}</div><span id="rqBox${it.index}_0" hidden></span>`;
+  }
   let cols = "";
   for (let c = 0; c < n; c++) {
     let bubs = "";
