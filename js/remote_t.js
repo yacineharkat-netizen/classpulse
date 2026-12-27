@@ -23,6 +23,7 @@
 // v41: « Opens at » (optional). Before that time the students see the quiz in their list with its opening time, but no
 // question, no context page and no answer key; « Start » appears at the opening. The list shows « scheduled ».
 // v42: « 📷 Paper » opens paper.html: the paper copies of a graded quiz, read from photos, with the marks of the teacher.
+// v43: « 🖨 Sheet » opens paper_sheet.html: ClassPulse makes the paper answer sheet of the quiz from its questions.
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -231,7 +232,7 @@ function rqRender() {
           <td>${q.started} / ${q.eligible}</td>
           <td>${q.submitted} / ${q.eligible}</td>
           <td style="white-space:nowrap"><button class="btn sec sm" data-rqres="${q.id}">Results</button>
-            ${q.graded ? `<a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener" title="Grade paper copies from photos">📷 Paper</a>` : ""}
+            ${q.graded ? `<a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener" title="Grade paper copies from photos">📷 Paper</a> <a class="btn sec sm" href="paper_sheet.html?rq=${q.id}" target="_blank" rel="noopener" title="Print the paper answer sheet of this quiz">🖨 Sheet</a>` : ""}
             <button class="btn sec sm" data-rqext="${q.id}">${q.open ? "Change deadline" : "Reopen"}</button>
             ${q.open ? `<button class="btn sec sm" data-rqclose="${q.id}">Close now</button>` : ""}
             <button class="btn sec sm" data-rqdel="${q.id}" title="Delete the quiz and its answers">✕</button></td></tr>`).join("")}

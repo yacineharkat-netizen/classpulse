@@ -21,6 +21,7 @@ Object.assign(ERROR_MESSAGES, {
   DRIVE_NOT_SET: "Google Drive is not connected: connect it in ⚙ Supervision settings, then upload the photos again.",
   DRIVE_SCRIPT_ERROR: "Google Drive did not answer correctly: try again in a moment.",
   NO_FILE: "No photo to upload.",
+  PAPER_COPIES_EXIST: "This version already has copies read with its sheet: a new sheet would not match them.",
 });
 
 const PP = { rq: new URLSearchParams(location.search).get("rq"), d: null, layouts: {}, copy: null, busy: false };
@@ -78,7 +79,8 @@ function ppRender() {
         <div><strong>${ready} / ${vers.length}</strong><span>versions ready</span></div></div>
     </div>
     <div class="card"><h3 style="margin-top:0">Answer sheets</h3>
-      <p class="muted small-t" style="margin-top:0">Each version needs once the layout file of its paper sheet (layout_&lt;code&gt;_&lt;version&gt;.json, made with the exam).</p>
+      <p class="muted small-t" style="margin-top:0">Each version needs once the layout of its paper sheet: make the sheets in ClassPulse (the layouts are then saved here), or load the layout file made with the exam (layout_&lt;code&gt;_&lt;version&gt;.json).</p>
+      <p style="margin:4px 0 8px"><a class="btn sm" href="paper_sheet.html?rq=${encodeURIComponent(PP.rq)}">🖨 Print paper sheet</a></p>
       ${vers.map((v) => `<div class="row-actions" style="align-items:center;margin:4px 0">
         <strong style="min-width:90px">Version ${esc(v.label)}</strong>
         ${v.layout ? `<span class="chip green">ready</span> <span class="muted small-t">${v.layout.items.length} items · sheet ${esc(v.layout.code)} · your marks /${ppWrittenMax(v.layout)}</span>`
@@ -293,6 +295,11 @@ function ppRenderCopy() {
 }
 
 function ppGroupName(g) {
+  // v43: a sheet made by ClassPulse gives the name of each mark line (« label »)
+  for (const lay of Object.values(PP.layouts)) {
+    const it = lay.items.find((x) => x.kind === "written" && x.group === g && x.label);
+    if (it) return it.label;
+  }
   const m = /^e(\d+)(?:q(\d+))?_mark$/.exec(g);
   return m ? `Ex. ${m[1]}${m[2] ? " · Q" + m[2] : ""}` : g;
 }
@@ -325,7 +332,7 @@ function ppDraw(p, cv) {
 function ppToggle(p, i) {
   const b = p.res.bubbles[i], grp = p.groups[b.g];
   if (!grp) return;
-  const multi = CPPaper.isMulti(b.g, grp.idx.length);
+  const multi = CPPaper.isMulti(b.g, grp.idx.length, ppVersion(PP.copy.version) ? ppVersion(PP.copy.version).layout : null);
   let chosen = grp.chosen.slice();
   if (multi) chosen = chosen.includes(i) ? chosen.filter((x) => x !== i) : chosen.concat([i]).sort((m, n) => m - n);
   else chosen = chosen.length === 1 && chosen[0] === i ? [] : [i];

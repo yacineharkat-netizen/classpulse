@@ -231,14 +231,14 @@
       const d = darkness(g, w, h, x, y, r);
       return { g: b.g, l: b.l, x: d.x, y: d.y, r, f: d.f };
     });
-    const groups = decide(bubbles);
+    const groups = decide(bubbles, lay);
     if (ppm < 4) warn.push("LOW_RESOLUTION");
     return { ok: true, code, version, page: page.page, qr, warn, corners: pc, ppm, bubbles, groups };
   }
 
   // Groups: the chosen bubbles. Single answer groups (a digit column, a row of numbered circles, the version, a mark of the
   // teacher) keep the darkest one if it is clearly darker than the others; the QCM rows (8 choices) keep all the dark ones.
-  function decide(bubbles) {
+  function decide(bubbles, lay) {
     const fs = bubbles.map((b) => b.f).sort((a, b) => a - b);
     const base = fs[Math.floor(fs.length * 0.5)] || 0;
     const on = Math.max(0.4, base + 0.3), doubt = Math.max(0.28, base + 0.18);
@@ -246,7 +246,7 @@
     bubbles.forEach((b, i) => { (by[b.g] = by[b.g] || []).push(i); });
     const out = {};
     for (const [gname, idx] of Object.entries(by)) {
-      const multi = isMulti(gname, idx.length);
+      const multi = isMulti(gname, idx.length, lay);
       const f = idx.map((i) => bubbles[i].f);
       let chosen = [], state = "ok";
       if (multi) {
@@ -265,7 +265,8 @@
     }
     return out;
   }
-  function isMulti(g, n) { return /^e\d+q\d+$/.test(g) && n === 8; }
+  // v43: a sheet made by ClassPulse lists its several-answers groups (lay.multi); the mock exam sheets: QCM rows of 8
+  function isMulti(g, n, lay) { return lay && Array.isArray(lay.multi) ? lay.multi.includes(g) : /^e\d+q\d+$/.test(g) && n === 8; }
 
   // Answers of the questions, from the groups of one or more pages and the layout items.
   //   items[]: { kind: "row" | "digits" | "written", key / group / prefix, cols }
@@ -290,35 +291,55 @@
         const x = st(it.group);
         if (!x) continue;
         if (x.state !== "ok" && x.state !== "blank") res.problems.push({ key: it.key, what: x.state });
-        if (isMulti(it.group, x.idx.length)) res.answers[it.key] = x.labels.length ? { positions: x.labels.map((l) => Number(l) - 1) } : null;
+        const many = it.answer ? it.answer === "positions" : isMulti(it.group, x.idx.length, lay);
+        if (many) res.answers[it.key] = x.labels.length ? { positions: x.labels.map((l) => Number(l) - 1) } : null;
         else res.answers[it.key] = x.labels.length === 1 ? { number: Number(x.labels[0]) } : null;
       } else if (it.kind === "digits") {
-        const r = digits(groups, it.prefix, it.cols);
+        const r = digits(groups, it.prefix, it.cols, it.dec || 0);
         if (r.problem) res.problems.push({ key: it.key, what: r.problem });
         res.answers[it.key] = r.value == null ? null : { number: r.value };
       }
     }
-    const m1 = digits(groups, "mat", 12), m2 = digits(groups, "mat2", 12);
-    res.matricule = m1.text || m2.text || "";
-    res.matricule2 = m2.text || "";
-    if (m1.text && m2.text && m1.text !== m2.text) res.problems.push({ key: "matricule", what: "differ" });
+    // the student number of each page: mat (page 1), mat2, mat3 …
+    const mc = Math.max(12, Number(lay.mat_cols) || 0);
+    const ms = ["mat", "mat2", "mat3", "mat4", "mat5", "mat6"].map((p) => digits(groups, p, mc).text).filter(Boolean);
+    res.matricule = ms[0] || "";
+    res.matricule2 = ms[1] || "";
+    if (ms.some((m) => m !== ms[0])) res.problems.push({ key: "matricule", what: "differ" });
     if (groups.ver) res.version_bubble = groups.ver.labels.length === 1 ? groups.ver.labels[0] : "";
     return res;
   }
   // A number in digit columns: blank columns on the left are fine; a blank inside, two digits or a doubt are problems.
-  function digits(groups, prefix, n) {
-    let text = "", seen = false, problem = "", any = false;
+  // v43: dec = how many of the last columns are after the decimal point.
+  // A blank column after the decimal point counts as 0 (3,5 written as 3,5_ is 3.50); a blank before a filled one is a "gap".
+  function digits(groups, prefix, n, dec) {
+    dec = dec || 0;
+    let text = "", seen = false, problem = "", any = false, filled = false;
     for (let c = 0; c < n; c++) {
       const x = groups[prefix + "_c" + c];
       if (!x) continue;
       any = true;
-      if (x.state === "blank") { if (seen) problem = problem || "gap"; continue; }
+      const frac = dec && c >= n - dec;
+      if (x.state === "blank") {
+        if (frac) {
+          for (let k = c + 1; k < n; k++) { const y = groups[prefix + "_c" + k]; if (y && y.state !== "blank") { problem = problem || "gap"; break; } }
+          text += "0"; continue;
+        }
+        if (seen) problem = problem || "gap";
+        continue;
+      }
       if (x.state === "double") problem = problem || "double";
       if (x.state === "doubt") problem = problem || "doubt";
-      seen = true; text += x.labels[0];
+      seen = true; filled = true; text += x.labels[0];
     }
     if (!any) return { value: null, text: "" };
-    return { value: text === "" ? null : Number(text), text, problem };
+    if (!filled) return { value: null, text: "" };
+    if (dec) {
+      const ip = text.slice(0, text.length - dec) || "0";
+      const t = String(Number(ip)) + "." + text.slice(-dec);
+      return { value: Number(t), text: t, problem };
+    }
+    return { value: Number(text), text, problem };
   }
   function valueOf(label) {
     const t = String(label).trim().replace("½", ".5").replace("¼", ".25").replace("¾", ".75").replace(",", ".");
