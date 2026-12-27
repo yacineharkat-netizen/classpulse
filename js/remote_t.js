@@ -22,6 +22,7 @@
 // title in his lists and results) and « Show the variant (A, B...) to the students ».
 // v41: « Opens at » (optional). Before that time the students see the quiz in their list with its opening time, but no
 // question, no context page and no answer key; « Start » appears at the opening. The list shows « scheduled ».
+// v42: « 📷 Paper » opens paper.html: the paper copies of a graded quiz, read from photos, with the marks of the teacher.
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -230,6 +231,7 @@ function rqRender() {
           <td>${q.started} / ${q.eligible}</td>
           <td>${q.submitted} / ${q.eligible}</td>
           <td style="white-space:nowrap"><button class="btn sec sm" data-rqres="${q.id}">Results</button>
+            ${q.graded ? `<a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener" title="Grade paper copies from photos">📷 Paper</a>` : ""}
             <button class="btn sec sm" data-rqext="${q.id}">${q.open ? "Change deadline" : "Reopen"}</button>
             ${q.open ? `<button class="btn sec sm" data-rqclose="${q.id}">Close now</button>` : ""}
             <button class="btn sec sm" data-rqdel="${q.id}" title="Delete the quiz and its answers">✕</button></td></tr>`).join("")}
@@ -385,7 +387,7 @@ function rqRenderResults() {
     <div class="card">
       <div class="row-actions" style="justify-content:space-between;align-items:center">
         <button class="btn sec sm" id="rqBack">← Remote quizzes</button>
-        <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button></span></div>
+        <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button>${q.graded ? ` <a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener">📷 Paper copies</a>` : ""}</span></div>
       <h3>${esc(q.title)}</h3>
       <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : q.not_yet ? `<span class="chip">scheduled</span> opens ${esc(rqWhen(q.opens_at))}, until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
         · ${q.graded ? `graded /${Number(q.total_points)}` : "survey"}</p>
