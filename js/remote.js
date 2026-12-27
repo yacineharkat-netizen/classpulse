@@ -16,6 +16,7 @@
 // in the order of the paper version and the student fills the circles of the answers; a number is given by filling one
 // digit per column (0 to 9), the last digit on the right; a « number of the proposition » question is one row of
 // numbered circles. The teacher may give the students another title, and show the variant (A, B...) or not.
+// v41: « Opens at »: before the opening, the page shows the opening time and a countdown, no question; it reloads by itself.
 
 const rqParams = new URLSearchParams(location.search);
 const rqId = rqParams.get("q");
@@ -39,6 +40,7 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   TIME_UP: "The time is up: this answer was not saved.",
   ANSWERS_HIDDEN: "The answers are not shown yet.",
   NO_ANSWER_KEY: "No answer key page for this version.",
+  NOT_OPEN_YET: "This quiz is not open yet.",
 });
 const rqTime = (t) => new Date(t).toLocaleString([], { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 
@@ -63,7 +65,7 @@ async function rqList() {
     try { (await rpc("s_rq_list", { p_device: t.token }) || []).forEach((q) => cards.push(q)); } catch (e) { /* next */ }
   }
   $("view").innerHTML = cards.length ? cards.map((q) => `<a class="card s-card mp-home rq-home" href="remote.html?q=${encodeURIComponent(q.id)}">
-      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : "closed"}${q.time_limit_min ? ` · ⏱ ${q.time_limit_min} min` : ""}${q.max_attempts > 1 ? ` · attempt ${q.attempt} / ${q.max_attempts}` : ""}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
+      <strong>📝 ${esc(q.title)}</strong><span class="muted" style="font-size:14px">${q.open ? "until " + esc(rqTime(q.closes_at)) : q.not_yet ? "opens " + esc(rqTime(q.opens_at)) : "closed"}${q.time_limit_min ? ` · ⏱ ${q.time_limit_min} min` : ""}${q.max_attempts > 1 ? ` · attempt ${q.attempt} / ${q.max_attempts}` : ""}${q.submitted_at ? " · submitted ✓" : ""}</span></a>`).join("")
     : `<div class="card"><p class="muted">No remote quiz for you at the moment.</p><a href="index.html"><button>Home</button></a></div>`;
 }
 
@@ -83,6 +85,15 @@ function rqShow() {
   rqRender();
   clearInterval(rqTimer);
   if (rqData.open) rqTimer = setInterval(rqCountdown, 1000);
+  else if (rqData.not_yet) rqTimer = setInterval(rqOpenCountdown, 1000);
+}
+
+// v41: the quiz opens later. Count down to the opening, then reload: « Start » appears.
+function rqToOpen() { return new Date(rqData.opens_at).getTime() - (Date.now() + rqClockGap); }
+function rqOpenCountdown() {
+  const el = $("rqOpensIn"), ms = rqToOpen();
+  if (el) el.textContent = rqLeftText(ms).replace("closed", "now").replace(" left", "");
+  if (ms <= 0) { clearInterval(rqTimer); setTimeout(rqRefresh, 1500); }
 }
 
 function rqLeft() { return new Date(rqData.ends_at || rqData.closes_at).getTime() - (Date.now() + rqClockGap); }
@@ -123,7 +134,10 @@ function rqAnsweredCount() {
 function rqRender() {
   const d = rqData, edit = rqEditable(), n = (d.items || []).length, done = rqAnsweredCount();
   let head;
-  if (!d.open) head = `<div class="card"><p><strong>This quiz is closed.</strong> ${d.submitted_at ? "You submitted it " + esc(rqTime(d.submitted_at)) + "." : done ? "Your saved answers count." : "You did not answer."}</p>
+  if (d.not_yet) head = `<div class="card"><p><strong>🕘 This quiz opens ${esc(rqTime(d.opens_at))}.</strong></p>
+      <p>Opens in <strong id="rqOpensIn">${esc(rqLeftText(rqToOpen()).replace(" left", ""))}</strong>. Keep this page open: it reloads by itself at the opening.</p>
+      ${d.time_limit_min ? `<p>Timed test: ${d.time_limit_min} minutes from your « Start ». The quiz closes ${esc(rqTime(d.closes_at))}: start early to have your full time.</p>` : `<p class="muted">Deadline: ${esc(rqTime(d.closes_at))}.</p>`}</div>`;
+  else if (!d.open) head = `<div class="card"><p><strong>This quiz is closed.</strong> ${d.submitted_at ? "You submitted it " + esc(rqTime(d.submitted_at)) + "." : done ? "Your saved answers count." : "You did not answer."}</p>
       ${d.mark != null ? `<p class="rq-mark">Your mark: <strong>${Number(d.mark).toFixed(2)} / ${Number(d.total_points)}</strong></p>` : ""}</div>`;
   else if (d.submitted_at) head = `<div class="card"><p><strong>✓ Submitted</strong> ${esc(rqTime(d.submitted_at))}. ${d.can_retry ? "These answers can no longer change." : "Your answers can no longer change."}</p>
       ${d.attempt_mark != null ? `<p class="rq-mark">Mark of this attempt: <strong>${Number(d.attempt_mark).toFixed(2)} / ${Number(d.total_points)}</strong>${d.max_attempts > 1 ? `<br>Mark kept (${d.keep_mode === "last" ? "last attempt" : "best attempt"}): <strong>${Number(d.mark).toFixed(2)} / ${Number(d.total_points)}</strong>` : ""}</p>` : ""}

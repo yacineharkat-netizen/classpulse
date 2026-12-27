@@ -20,6 +20,8 @@
 // v40: « Answer sheet »: buttons (as before) or bubbles, like the paper answer sheet of the final exam (numbered circles
 // in the paper order of the choices, digit columns for a number). « Title for the students » (the teacher keeps the real
 // title in his lists and results) and « Show the variant (A, B...) to the students ».
+// v41: « Opens at » (optional). Before that time the students see the quiz in their list with its opening time, but no
+// question, no context page and no answer key; « Start » appears at the opening. The list shows « scheduled ».
 
 const RQ = { data: null, open: null, res: null, students: null, picked: new Set(), ctx: null, ver: null };
 const RQ_CONTEXT_MAX = 600000;   // characters, checked again by the database
@@ -38,6 +40,7 @@ if (typeof ERROR_MESSAGES !== "undefined") Object.assign(ERROR_MESSAGES, {
   VERSIONS_NOT_SAME_KIND: "The versions must all be graded, or all be surveys.",
   BAD_TIME_LIMIT: "The time per attempt must be a whole number of minutes, from 1 to 300 (or empty: no time limit).",
   BAD_REVEAL: "Choose when the right answers are shown.",
+  BAD_OPENING: "The opening must be at least 5 minutes before the deadline, and at most 90 days from now.",
   ANSWER_KEY_TOO_BIG: "The answer key page is too big (600 KB at most): remove the pictures, or make them smaller.",
 });
 const RQ_SHEET_HELP = `Bubbles: as on the paper answer sheet. The choices keep the order of the prepared quiz (no shuffle), so their numbers match the answer key; the student fills the circles. A number is filled one digit per column (0 to 9), the last digit on the right: 6 columns, or the number set in the question (cols); a question with « pick » is one row of numbered circles. A number that is not a whole number ≥ 0 keeps the number box.`;
@@ -178,6 +181,7 @@ function rqRender() {
       <p class="muted small-t">The students answer at home, on their phone, until the deadline. No session, no attendance, nothing in the marks columns.</p>
       ${(d.templates || []).length ? `<div class="form-grid rq-form">
         <label>Prepared quiz <select id="rqTpl"><option value="">— choose —</option>${tplOptions}</select></label>
+        <label>Opens at (optional) <input type="datetime-local" id="rqOpens"></label>
         <label>Deadline <input type="datetime-local" id="rqUntil" value="${rqLocal(def)}"></label>
         <label>Who <select id="rqGroup"><option value="">Whole class</option>${(d.groups || []).map((g) => `<option value="${esc(g)}">${esc(rqGroup(g))}</option>`).join("")}
           <option value="__pick">Chosen students…</option></select></label>
@@ -222,7 +226,7 @@ function rqRender() {
           <td><button class="lnk" data-rqres="${q.id}"><strong>${esc(q.title)}</strong></button><div class="muted small-t">${q.student_title ? `students see « ${esc(q.student_title)} » · ` : ""}${q.count} questions · ${q.graded ? "graded /" + Number(q.total_points) + (q.show_mark ? ", mark shown after" : ", mark hidden") : "survey"}</div></td>
           <td class="small-t">${esc(rqWho(q))}<div class="muted">${esc(rqKeepText(q))}${q.has_context ? " · context" : ""}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""}${rqRevealText(q.reveal_mode) ? " · " + esc(rqRevealText(q.reveal_mode)) : ""}</div></td>
           <td class="small-t">${esc(rqWhen(q.closed_at || q.closes_at))}</td>
-          <td>${q.open ? `<span class="chip green">open</span>` : `<span class="chip">closed</span>`}</td>
+          <td>${q.open ? `<span class="chip green">open</span>` : q.not_yet ? `<span class="chip">scheduled</span><div class="muted small-t">opens ${esc(rqWhen(q.opens_at))}</div>` : `<span class="chip">closed</span>`}</td>
           <td>${q.started} / ${q.eligible}</td>
           <td>${q.submitted} / ${q.eligible}</td>
           <td style="white-space:nowrap"><button class="btn sec sm" data-rqres="${q.id}">Results</button>
@@ -257,6 +261,8 @@ async function rqCreate() {
   const tpl = $("rqTpl").value, until = $("rqUntil").value;
   if (!tpl) { toast("Choose a prepared quiz.", "error"); return; }
   if (!until) { toast("Choose the deadline.", "error"); return; }
+  const opens = $("rqOpens").value;
+  if (opens && new Date(opens) >= new Date(until)) { toast(ERROR_MESSAGES.BAD_OPENING, "error"); return; }
   const pick = $("rqGroup").value === "__pick";
   if (pick && !RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
   let html, key;
@@ -264,6 +270,7 @@ async function rqCreate() {
   const opts = { max_attempts: Number($("rqAttempts").value), keep_mode: $("rqKeep").value, mark_after_submit: $("rqMarkAfter").checked,
     reveal_answers: $("rqReveal").value, answer_style: $("rqSheet").value };
   if ($("rqStuTitle").value.trim()) opts.student_title = $("rqStuTitle").value.trim();
+  if (opens) opts.opens_at = new Date(opens).toISOString();
   try { const tl = rqTimeValue("rqTime"); if (tl) opts.time_limit_min = tl; } catch (e) { toast(e.message, "error"); return; }
   if (pick) opts.students = [...RQ.picked];
   if ($("rqVersOn").checked) {
@@ -380,7 +387,7 @@ function rqRenderResults() {
         <button class="btn sec sm" id="rqBack">← Remote quizzes</button>
         <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button></span></div>
       <h3>${esc(q.title)}</h3>
-      <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
+      <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : q.not_yet ? `<span class="chip">scheduled</span> opens ${esc(rqWhen(q.opens_at))}, until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
         · ${q.graded ? `graded /${Number(q.total_points)}` : "survey"}</p>
       <div class="mp-kpis"><div><strong>${q.eligible}</strong><span>students</span></div><div><strong>${q.started}</strong><span>started</span></div><div><strong>${q.submitted}</strong><span>submitted</span></div>
         ${graded ? `<div><strong>${rqAvg(sts)}</strong><span>average /${Number(q.total_points)}</span></div>` : ""}</div>
@@ -441,6 +448,7 @@ function rqSettingsHtml(q) {
       <label>Attempts per student <select id="rqSetAtt">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === q.max_attempts ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <label>Mark kept <select id="rqSetKeep"><option value="best" ${q.keep_mode !== "last" ? "selected" : ""}>The best attempt</option><option value="last" ${q.keep_mode === "last" ? "selected" : ""}>The last attempt</option></select></label>
       <label>Time per attempt (minutes) <input type="number" id="rqSetTime" min="1" max="300" step="1" placeholder="none" value="${q.time_limit_min || ""}" inputmode="numeric"></label>
+      <label>Opens at (empty = open now) <input type="datetime-local" id="rqSetOpens" value="${q.opens_at ? rqLocal(new Date(q.opens_at)) : ""}"></label>
       <label>Who <select id="rqSetWho"><option value="all" ${q.student_ids ? "" : "selected"}>${esc(rqGroup(q.group))}</option><option value="pick" ${q.student_ids ? "selected" : ""}>Chosen students…</option></select></label>
     </div>
     <div id="rqSetPickBox" class="${q.student_ids ? "" : "hidden"}">${rqPickerHtml("rqSet")}</div>
@@ -512,6 +520,9 @@ function rqSettingsWire(q) {
     if ($("rqSetReveal")) opts.reveal_answers = $("rqSetReveal").value;
     opts.answer_style = $("rqSetSheet").value;
     opts.student_title = $("rqSetStuTitle").value.trim() || null;
+    const setOpens = $("rqSetOpens").value;
+    if (setOpens && new Date(setOpens) >= new Date(q.closes_at)) { toast(ERROR_MESSAGES.BAD_OPENING, "error"); return; }
+    opts.opens_at = setOpens ? new Date(setOpens).toISOString() : null;
     if ($("rqSetShowVer")) opts.show_version = $("rqSetShowVer").checked;
     if ($("rqSetWho").value === "pick") {
       if (!RQ.picked.size) { toast("Tick at least one student.", "error"); return; }
