@@ -16,7 +16,7 @@ const MP_LABELS = { 1: "Broker reachable", 2: "Anonymous refused", 3: "classpuls
   6: "Challenge value", 7: "Statistics", 8: "Alert", 9: "TLS 8883", 10: "Rights (ACL)", 11: "Port 1883 closed", 12: "API in HTTPS", 13: "SSH closed" };
 const MP_VM_ONLY = [9, 11, 12, 13];   // do not apply to the tunnel variant
 
-if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.class.includes("miniproject")) SPACE_TABS.class.push("miniproject");
+if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.eval.includes("miniproject")) SPACE_TABS.eval.push("miniproject");
 if (typeof TAB_LABEL !== "undefined") TAB_LABEL.miniproject = "Mini-project";
 document.addEventListener("cp-tab", (e) => { if (e.detail === "miniproject") mpLoad(); });
 // the tab follows the class chosen in the banner

@@ -66,7 +66,7 @@ if (typeof ERROR_MESSAGES !== "undefined") {
 }
 const RQ_LABELS = ["A", "B", "C", "D"];
 
-if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.class.includes("remote")) SPACE_TABS.class.push("remote");
+if (typeof SPACE_TABS !== "undefined" && !SPACE_TABS.eval.includes("remote")) SPACE_TABS.eval.push("remote");
 if (typeof TAB_LABEL !== "undefined") TAB_LABEL.remote = "Remote quiz";
 document.addEventListener("cp-tab", (e) => { if (e.detail === "remote") rqLoad(); });
 if (typeof selectClass === "function") {

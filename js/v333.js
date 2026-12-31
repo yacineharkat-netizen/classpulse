@@ -14,7 +14,7 @@ const v3kind = (k) => ({ course: "Course", td: "TD", tp: "TP" }[k] || k || "");
 const v3grp = (kind, g) => (g ? (kind === "td" ? "TD " : "TP ") + g : "whole class");
 
 // ------------------------------------------------------------------ spaces and tabs
-SPACE_TABS.class.push("bonus");
+SPACE_TABS.eval.push("bonus");
 SPACE_TABS.content.push("exercises");
 Object.assign(SPACE_LABEL, { content: "Course" });
 Object.assign(TAB_LABEL, { space: "Documents", exercises: "Exercises", bonus: "Bonus" });

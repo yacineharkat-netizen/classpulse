@@ -60,7 +60,8 @@
     <nav id="spaces" aria-label="Spaces">
       <span class="nav-class" id="navClass"></span>
       <button data-space="live" class="active"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg><span class="lbl">Live</span><span id="liveBadge" class="badge no hidden"></span><span class="sub">the session</span></button>
-      <button data-space="class"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c2.9.3 5.5 2.6 5.5 5.8"/></svg><span class="lbl">My class</span><span class="sub">students, sessions, timetable, results</span><span id="sessionsBadge" class="badge open hidden"></span></button>
+      <button data-space="class"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c2.9.3 5.5 2.6 5.5 5.8"/></svg><span class="lbl">My class</span><span class="sub">students, sessions, timetable</span><span id="sessionsBadge" class="badge open hidden"></span></button>
+      <button data-space="eval"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4h6v3H9z"/><path d="M7 5H5v15h14V5h-2"/><path d="M8.5 13l2.5 2.5 4.5-5"/></svg><span class="lbl">Evaluation</span><span class="sub">results, bonus, mini-project, remote quiz</span></button>
       <button data-space="msg"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/></svg><span class="lbl">Messages</span> <span id="msgBadge" class="badge no hidden"></span><span class="sub">inbox, announcements</span></button>
       <button data-space="content"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M14 4v5h5M8 13h8M8 17h6"/></svg><span class="lbl">Course</span><span class="sub">documents, quizzes, exercises</span></button>
       <button data-space="agenda"><svg class="ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg><span class="lbl">Agenda</span><span class="sub">my week</span></button>
@@ -249,9 +250,7 @@
       </div>
       <div class="space hidden" data-space="class">
         <div class="tabbar" data-space="class">
-          <button data-tab="students">Students</button><button data-tab="sessions">Sessions</button>
-          <button data-tab="timetable">Timetable</button><button data-tab="results">Results</button><button data-tab="bonus">Bonus<span id="bonusBadge" class="badge red hidden"></span></button>
-          <button data-tab="miniproject" class="teacher-only" id="mpTabBtn">Mini-project</button><button data-tab="remote" class="teacher-only" id="rqTabBtn">Remote quiz</button>
+          <button data-tab="students">Students</button><button data-tab="sessions">Sessions</button><button data-tab="timetable">Timetable</button>
         </div>
 
     <section id="tab-students" class="hidden">
@@ -367,26 +366,6 @@
           <span class="grow"></span><button id="sesNewBtn" class="btn sec sm">＋ New session</button></div>
         <div id="sessionsTable" class="scroll ses-scroll"></div>
       </div></section>
-    <section id="tab-bonus" class="hidden">
-      <div class="bonus-grid">
-        <div class="card" id="bonusSetCard"><h2>Bonus of this class</h2>
-          <div class="form-grid">
-            <label>Value of one bonus <input id="bonusValue" type="number" step="0.05" min="0.05" max="5" inputmode="decimal"> <span class="muted small-t">point(s)</span></label>
-            <label>Claims accepted <select id="bonusWindow"><option value="48h">48 hours after the session</option><option value="7d">7 days after the session</option><option value="semester">until the end of the semester</option></select></label>
-            <label>The students see <select id="bonusDetail"><option value="total">the total only</option><option value="category">the total by category (course, TD, TP)</option><option value="session">the detail of each session</option></select></label>
-          </div>
-          <div class="row" style="gap:8px;margin-top:8px"><button id="bonusSaveBtn" class="btn gr sm">Save</button>
-            <span class="muted small-t" id="bonusVisNote"></span></div>
-          <p class="muted small-t">A student claims 1, 2 or 3 bonuses for a session where he checked in, during the session and up to 48 h after it.
-            <strong>Grant</strong> gives the number asked × the value above; <strong>Adjust</strong> gives another number of points. The bonus goes to the session, in its category.</p>
-        </div>
-        <div class="card list-card" id="bonusListCard"><div class="card-head wrap"><h2>Claims</h2><span class="chip red" id="bonusPending">0</span><span class="grow"></span>
-            <span id="bonusFilters" class="pills"><button class="pill on" data-bf="pending">Waiting</button><button class="pill" data-bf="granted">Granted</button><button class="pill" data-bf="refused">Refused</button><button class="pill" data-bf="">All</button></span></div>
-          <div id="bonusList" class="scroll grow"></div></div>
-      </div></section>
-    <!-- v33.4.7: mini-project of the class (settings of each student, addresses, checks of the verifier) -->
-    <section id="tab-miniproject" class="hidden"><div id="mpBox"><p class="muted">…</p></div></section>
-    <section id="tab-remote" class="hidden"><div id="rqBox"><p class="muted">…</p></div></section>
     <section id="tab-timetable" class="hidden">
       <div class="card">
         <div class="row" style="justify-content:space-between"><h2 style="margin:0">🗓 Timetable</h2>
@@ -444,6 +423,13 @@
         <div class="row" style="margin-top:6px"><button id="tsSaveBtn" class="green">Save</button>
           <button id="tsDeleteBtn" class="red">Delete this timetable</button></div>
       </div></section>
+      </div>
+      <!-- Evaluation: the marks of the class (results, bonus claims, mini-project, remote quiz), out of My class -->
+      <div class="space hidden" data-space="eval">
+        <div class="tabbar" data-space="eval">
+          <button data-tab="results">Results</button><button data-tab="bonus">Bonus<span id="bonusBadge" class="badge red hidden"></span></button>
+          <button data-tab="miniproject" class="teacher-only" id="mpTabBtn">Mini-project</button><button data-tab="remote" class="teacher-only" id="rqTabBtn">Remote quiz</button>
+        </div>
 
     <section id="tab-results" class="hidden">
       <div class="card list-card tall" id="resCard">
@@ -538,6 +524,26 @@
         </div>
       </div>
     </section>
+    <section id="tab-bonus" class="hidden">
+      <div class="bonus-grid">
+        <div class="card" id="bonusSetCard"><h2>Bonus of this class</h2>
+          <div class="form-grid">
+            <label>Value of one bonus <input id="bonusValue" type="number" step="0.05" min="0.05" max="5" inputmode="decimal"> <span class="muted small-t">point(s)</span></label>
+            <label>Claims accepted <select id="bonusWindow"><option value="48h">48 hours after the session</option><option value="7d">7 days after the session</option><option value="semester">until the end of the semester</option></select></label>
+            <label>The students see <select id="bonusDetail"><option value="total">the total only</option><option value="category">the total by category (course, TD, TP)</option><option value="session">the detail of each session</option></select></label>
+          </div>
+          <div class="row" style="gap:8px;margin-top:8px"><button id="bonusSaveBtn" class="btn gr sm">Save</button>
+            <span class="muted small-t" id="bonusVisNote"></span></div>
+          <p class="muted small-t">A student claims 1, 2 or 3 bonuses for a session where he checked in, during the session and up to 48 h after it.
+            <strong>Grant</strong> gives the number asked × the value above; <strong>Adjust</strong> gives another number of points. The bonus goes to the session, in its category.</p>
+        </div>
+        <div class="card list-card" id="bonusListCard"><div class="card-head wrap"><h2>Claims</h2><span class="chip red" id="bonusPending">0</span><span class="grow"></span>
+            <span id="bonusFilters" class="pills"><button class="pill on" data-bf="pending">Waiting</button><button class="pill" data-bf="granted">Granted</button><button class="pill" data-bf="refused">Refused</button><button class="pill" data-bf="">All</button></span></div>
+          <div id="bonusList" class="scroll grow"></div></div>
+      </div></section>
+    <!-- v33.4.7: mini-project of the class (settings of each student, addresses, checks of the verifier) -->
+    <section id="tab-miniproject" class="hidden"><div id="mpBox"><p class="muted">…</p></div></section>
+    <section id="tab-remote" class="hidden"><div id="rqBox"><p class="muted">…</p></div></section>
 
       </div>
       <div class="space hidden" data-space="msg">
@@ -1327,11 +1333,11 @@
 <script src="config.js"></script>
 <script src="js/common.js?v=33.5"></script>
 <script src="js/excel.js?v=33.5"></script>
-<script src="js/teacher.js?v=33.7"></script>
+<script src="js/teacher.js?v=44.0"></script>
 <script src="js/grading.js?v=33.5"></script>
 <script src="js/grades_teacher.js?v=33.5"></script>
 <script src="js/shell.js?v=35.0"></script>
-<script src="js/nav.js?v=33.5"></script>
+<script src="js/nav.js?v=44.0"></script>
 <script src="js/supervision.js?v=33.5"></script>
 <script src="js/project_space.js?v=34.0"></script>
 <script src="js/v34_projects.js?v=35.0"></script>
@@ -1339,12 +1345,12 @@
 <script src="js/timetable.js?v=33.5"></script>
 <script src="js/tt_teacher.js?v=33.5"></script>
 <script src="js/floatqr.js?v=33.5"></script>
-<script src="js/v333.js?v=33.5"></script>
+<script src="js/v333.js?v=44.0"></script>
 <script src="js/v334.js?v=33.5"></script>
 <script src="js/v3341.js?v=33.5"></script>
 <script src="js/v3342.js?v=33.5"></script>
-<script src="js/v3347.js?v=33.5"></script>
-<script src="js/remote_t.js?v=43.0"></script>
+<script src="js/v3347.js?v=44.0"></script>
+<script src="js/remote_t.js?v=44.0"></script>
 <script src="js/v3351.js?v=33.5.2"></script>
 <script src="js/v3352.js?v=33.5.2a"></script>
 <script src="js/v336.js?v=33.6"></script>

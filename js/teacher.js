@@ -107,7 +107,7 @@ async function showApp() {
 
 // ------------------------------------------------------------------ navigation
 // v33.1: six spaces (left column on a computer, bottom bar on a phone). The tabs of a space are on top of its page.
-const SPACE_TABS = { live: ["live"], class: ["students", "sessions", "timetable", "results"], msg: ["messages", "announce"],
+const SPACE_TABS = { live: ["live"], class: ["students", "sessions", "timetable"], eval: ["results"], msg: ["messages", "announce"],
   content: ["quizzes", "questions", "space", "demos"], agenda: ["agenda"], me: ["classes", "myspace", "supervision", "notifset", "more"] };
 let activeSpace = "live";
 function spaceOfTab(tab) { return Object.keys(SPACE_TABS).find((k) => SPACE_TABS[k].includes(tab)) || "live"; }

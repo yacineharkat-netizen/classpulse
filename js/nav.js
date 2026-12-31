@@ -118,7 +118,7 @@ window.addEventListener("popstate", (e) => {
 });
 
 // ------------------------------------------------------------------ the title « Space › page »
-const SPACE_LABEL = { live: "Live", class: "My class", msg: "Messages", content: "Course", agenda: "Agenda", me: "Me" };
+const SPACE_LABEL = { live: "Live", class: "My class", eval: "Evaluation", msg: "Messages", content: "Course", agenda: "Agenda", me: "Me" };
 const TAB_LABEL = { live: "Session", students: "Students", sessions: "Sessions", timetable: "Timetable", results: "Results", messages: "Inbox", announce: "Announcements",
   quizzes: "Quizzes", questions: "Question bank", space: "Documents", demos: "Demos", agenda: "My week", classes: "Classes and assistants", myspace: "Office hours, proposals",
   supervision: "Supervision", notifset: "Notifications", more: "More" };
