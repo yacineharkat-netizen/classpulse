@@ -1,5 +1,5 @@
-(window.CP_FILES = window.CP_FILES || {})["v44_subtabs.js"] = "33.5"; // file version, checked by the page (same number as the other files)
-// v44: sub-tabs inside the long pages of the Evaluation space (Mini-project, Remote quiz), like the pages of Results.
+(window.CP_FILES = window.CP_FILES || {})["v47_subtabs.js"] = "33.5"; // file version, checked by the page (same number as the other files)
+// v47: sub-tabs inside the long pages of the Evaluation space (Mini-project, Remote quiz), like the pages of Results.
 // The pages are still drawn by their own code (v3347.js, v336.js, remote_t.js); this file only sorts their cards into sub-tabs
 // after each drawing: a card that is not in a sub-tab stays always visible (the head of the page).
 (function () {
