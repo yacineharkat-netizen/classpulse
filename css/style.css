@@ -1330,3 +1330,9 @@ body.v33s { background: #F5F8FB; }
 .self-timer.ending { background: #8A4B00; }
 .self-timer.over { background: #7A1F1F; }
 .self-timer.over strong { font-size: 19px; }
+
+/* ---------- v44: sub-tabs of the long pages of Evaluation (Mini-project, Remote quiz) ---------- */
+.v33b .cp-subbar { gap: 6px; margin: 0 0 10px; }
+.v33b .cp-subbar .tabbtn { padding: 6px 12px; font-size: 14px; }
+.v33b .cp-sub-off { display: none !important; }
+.v33b .bottom-bar button[data-space="eval"] { font-size: 11px; }

@@ -719,7 +719,7 @@ function shMore() {
     ["Announcements", () => showTab("announce")],
     ["Sessions of the class", () => showTab("sessions")], ["Timetable", () => showTab("timetable")], ["My classes and assistants", () => showTab("classes")],
     ["Supervision", () => showTab("supervision"), false, "supervisionTab"], ["Office hours, proposals", () => showTab("myspace"), false, "mySpaceTab"],
-    ["Notifications on this phone", () => showTab("notifset")], ["Log out", () => $("logoutBtn").click()]];
+    ["Agenda (my week)", () => showTab("agenda")], ["Notifications on this phone", () => showTab("notifset")], ["Log out", () => $("logoutBtn").click()]];
   const ok = items.filter((x) => !x[3] || !$(x[3]).classList.contains("hidden"));
   $("moreList").innerHTML = ok.map(([l, , hl], i) => `<button class="btn ${hl ? "hl" : ""}" data-more="${i}">${esc(l)}</button>`).join("");
   $("moreList").querySelectorAll("[data-more]").forEach((b) => b.onclick = () => ok[Number(b.dataset.more)][1]());
