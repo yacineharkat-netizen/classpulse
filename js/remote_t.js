@@ -388,7 +388,7 @@ function rqRenderResults() {
     <div class="card">
       <div class="row-actions" style="justify-content:space-between;align-items:center">
         <button class="btn sec sm" id="rqBack">← Remote quizzes</button>
-        <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button>${q.graded ? ` <a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener">📷 Paper copies</a>` : ""}</span></div>
+        <span><button class="btn sec sm" id="rqReload">↻ Refresh</button> <button class="btn sec sm" id="rqExport">⬇ Excel</button>${q.graded ? ` <a class="btn sec sm" href="marking.html?rq=${q.id}" target="_blank" rel="noopener">⚖ Marking scheme</a> <a class="btn sec sm" href="paper.html?rq=${q.id}" target="_blank" rel="noopener">📷 Paper copies</a>` : ""}</span></div>
       <h3>${esc(q.title)}</h3>
       <p class="small-t">${esc(rqWho(q))} · ${esc(rqKeepText(q))}${rqVersText(q) ? " · " + esc(rqVersText(q)) : ""} · ${q.open ? `<span class="chip green">open</span> until ${esc(rqWhen(q.closes_at))}` : q.not_yet ? `<span class="chip">scheduled</span> opens ${esc(rqWhen(q.opens_at))}, until ${esc(rqWhen(q.closes_at))}` : `<span class="chip">closed</span> ${esc(rqWhen(q.closed_at || q.closes_at))}`}
         · ${q.graded ? `graded /${Number(q.total_points)}` : "survey"}</p>

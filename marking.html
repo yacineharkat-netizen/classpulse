@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en" data-version="33.5">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClassPulse · Marking scheme</title>
+<link rel="stylesheet" href="css/style.css?v=33.5">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0B2545">
+<style>
+  .ms-ex { margin: 10px 0 4px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .ms-ex h4 { margin: 0; }
+  .ms-in { width: 86px; }
+  .ms-off { color: #889; }
+  .ms-pb { color: #B83227; }
+  .ms-ok { color: #1E7F4F; }
+  .ms-busy { opacity: .6; pointer-events: none; }
+  .ms-txt { max-width: 420px; }
+  .ms-sticky { position: sticky; bottom: 0; background: #fff; border-top: 1px solid #dde; padding: 10px 0; z-index: 5; }
+</style>
+</head>
+<body class="v33b">
+<!-- v45: marking scheme of a graded remote quiz -->
+<div class="student" style="max-width:1000px">
+  <header>
+    <a href="teacher.html" class="home-link">← ClassPulse</a>
+    <div class="brand">Marking scheme</div>
+  </header>
+  <div id="view" class="pp-page"><p class="muted">Loading…</p></div>
+</div>
+<script src="lib/supabase.js"></script>
+<script src="config.js"></script>
+<script src="js/common.js?v=33.5"></script>
+<script src="js/marking.js?v=45.0"></script>
+<script>
+// Version check (kept inside the page on purpose: it must work even if a .js file is old).
+(function () {
+  window.addEventListener("load", function () {
+    var expected = document.documentElement.dataset.version, files = window.CP_FILES || {}, wrong = [];
+    Object.keys(files).forEach(function (f) { if (files[f] !== expected) wrong.push("js/" + f + " (v" + files[f] + ")"); });
+    document.querySelectorAll("script[src*='js/']").forEach(function (sc) {
+      var f = sc.getAttribute("src").split("js/")[1].split("?")[0];
+      if (!files[f]) wrong.push("js/" + f + " (old)");
+    });
+    var css = getComputedStyle(document.documentElement).getPropertyValue("--cp-version").replace(/["'\s]/g, "");
+    if (css !== expected) wrong.push("css/style.css (" + (css ? "v" + css : "old") + ")");
+    if (!wrong.length) return;
+    var bar = document.createElement("div");
+    bar.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:9999;background:#B83227;color:#fff;padding:10px 16px;font:600 15px system-ui";
+    bar.textContent = "Version problem: this page is version " + expected + " but these files are older: " + wrong.join(", ") + ". Reload the page (Ctrl+F5).";
+    document.body.appendChild(bar);
+  });
+})();
+</script>
+</body>
+</html>

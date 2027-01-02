@@ -62,6 +62,9 @@ function ppWho(sh) {
 }
 function ppNum(x) { return x == null || x === "" ? "—" : Number(x).toFixed(2).replace(/\.00$/, ""); }
 function ppWrittenMax(lay) { return (lay ? lay.items : []).filter((it) => it.kind === "written").reduce((a, it) => a + Number(it.max), 0); }
+// v45: with an own marking scheme the bubbles are worth their scheme total (real points), not total_points.
+function ppBubblesMax(q) { return q.scheme ? Math.round(Number(q.scheme.bubbles) * 100) / 100 : Number(q.total_points); }
+function ppWorth(it) { return it.worth != null && Number(it.worth) !== Number(it.max) ? ` · counts /${ppNum(it.worth)}` : ""; }
 
 // ------------------------------------------------------------------ main view
 function ppRender() {
@@ -73,7 +76,8 @@ function ppRender() {
   $("view").innerHTML = `
     <div class="card">
       <h3 style="margin-top:0">${esc(q.title)}</h3>
-      <p class="small-t">Paper copies, read from photos. Online part /${Number(q.total_points)} · your marks on the copy are added to it.
+      <p class="small-t">Paper copies, read from photos. ${q.scheme ? `Marking scheme: bubbles /${ppBubblesMax(q)} + your marks, out of ${Number(q.total_points)}${q.scheme.cap ? " (capped)" : ""}.`
+        : `Online part /${Number(q.total_points)} · your marks on the copy are added to it.`} <a href="marking.html?rq=${encodeURIComponent(PP.rq)}">⚖ Marking scheme</a>
         ${q.folder_url ? ` · <a href="${esc(q.folder_url)}" target="_blank" rel="noopener">📁 Photos in Drive</a>` : ""}</p>
       <div class="mp-kpis"><div><strong>${sheets.length}</strong><span>copies</span></div><div><strong>${avg}</strong><span>average</span></div>
         <div><strong>${ready} / ${vers.length}</strong><span>versions ready</span></div></div>
@@ -96,7 +100,7 @@ function ppRender() {
     </div>
     <div class="card"><div class="row-actions" style="justify-content:space-between;align-items:center">
         <h3 style="margin:0">Copies</h3><span><button class="btn sec sm" id="ppReload">↻ Refresh</button> ${sheets.length ? `<button class="btn sec sm" id="ppExport">⬇ Excel</button>` : ""}</span></div>
-      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Version</th><th>Bubbles /${Number(q.total_points)}</th><th>Your marks</th><th>Mark</th><th>Photos</th><th></th></tr></thead><tbody>
+      <div class="mp-scroll"><table class="mp-table"><thead><tr><th>Student</th><th>Version</th><th>Bubbles /${ppBubblesMax(q)}</th><th>Your marks</th><th>Mark</th><th>Photos</th><th></th></tr></thead><tbody>
       ${sheets.map((sh) => {
         const s = sh.student_id && ppStudent(sh.student_id);
         const lay = (ppVersion(sh.version) || {}).layout;
@@ -267,14 +271,14 @@ function ppRenderCopy() {
         const txt = v == null ? "—" : v.positions ? v.positions.map((x) => x + 1).join(", ") : String(v.number);
         return `<div class="small-t ${pbKeys.has(it.key) ? "pp-pb" : ""}"><strong>${esc(it.key)}</strong>: ${esc(txt)}</div>`;
       }).join("")}</div>
-      ${written.length ? `<h4>Your marks on the copy</h4><div class="pp-grid">${written.map((it) => `<label class="small-t">${esc(ppGroupName(it.group))} (max ${Number(it.max)})
+      ${written.length ? `<h4>Your marks on the copy</h4><div class="pp-grid">${written.map((it) => `<label class="small-t">${esc(ppGroupName(it.group))} (max ${Number(it.max)}${ppWorth(it)})
           <input type="number" min="0" max="${Number(it.max)}" step="0.25" data-ppw="${esc(it.group)}" value="${c.written[it.group] == null ? "" : c.written[it.group]}"
             class="${pbKeys.has(it.group) ? "pp-pb" : ""}" style="max-width:110px"></label>`).join("")}</div>` : ""}
       <textarea id="ppNote" rows="2" maxlength="2000" placeholder="note (optional)" style="margin-top:8px">${esc(c.note)}</textarea>
       <div class="row-actions" style="margin-top:8px">
         <button class="btn" id="ppSave">💾 Save${c.pages.length ? " and send the photos to Drive" : ""}</button>
         <button class="btn sec" id="ppCancel">Cancel</button></div>
-      <p class="muted small-t">The mark is computed by ClassPulse when you save: bubbles /${Number(q.total_points)} + your marks${lay ? " /" + ppWrittenMax(lay) : ""}.</p>
+      <p class="muted small-t">The mark is computed by ClassPulse when you save: bubbles /${ppBubblesMax(q)} + your marks${lay ? " /" + ppWrittenMax(lay) : ""}.</p>
     </div>`;
   $("ppBack").onclick = $("ppCancel").onclick = () => { if (!c.pages.length || confirm("Leave this copy without saving?")) { PP.copy = null; ppRender(); } };
   $("ppCam2").onchange = (e) => ppAddPhotos(e.target.files);
@@ -418,7 +422,7 @@ function ppExport() {
     if (it.kind === "written") { if (!wgroups.includes(it.group)) wgroups.push(it.group); }
     else if (!keys.includes(it.key)) keys.push(it.key);
   }));
-  const head = ["Student number", "Last name", "First name", "Version", `Bubbles /${Number(q.total_points)}`, "Your marks", "Mark", "Out of",
+  const head = ["Student number", "Last name", "First name", "Version", `Bubbles /${ppBubblesMax(q)}`, "Your marks", "Mark", "Out of",
     ...wgroups.map(ppGroupName), ...keys, "To check", "Note", "Photos"];
   const rows = sheets.map((sh) => {
     const s = sh.student_id && ppStudent(sh.student_id), det = {};
